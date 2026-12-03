@@ -7,7 +7,8 @@ let ytPlayerReady = false;
 // Active Quiz State
 let currentQuizData = null;
 let quizUserAnswers = {};
-let quizScore = { correct: 0, wrong: 0 };
+let quizScore = { correct: 0, wrong: 0, answeredInRange: 0 };
+let quizActiveRange = { start: 1, end: 1 };
 let isGlobalHindi = false;
 
 // Library & Folder State
@@ -80,6 +81,33 @@ const quizCountSelect = document.getElementById('quiz-count-select');
 const customCountInput = document.getElementById('custom-count-input');
 const quizSectionSelect = document.getElementById('quiz-section-select');
 const generateQuizBtn = document.getElementById('generate-quiz-btn');
+const quizModeFullBtn = document.getElementById('quiz-mode-full-btn');
+const quizModeSectionBtn = document.getElementById('quiz-mode-section-btn');
+const quizSectionRangePanel = document.getElementById('quiz-section-range-panel');
+const quizVideoMaxDuration = document.getElementById('quiz-video-max-duration');
+const quizResetRangeBtn = document.getElementById('quiz-reset-range-btn');
+const quizStartTimeInput = document.getElementById('quiz-start-time-input');
+const quizEndTimeInput = document.getElementById('quiz-end-time-input');
+const quizStartSlider = document.getElementById('quiz-start-slider');
+const quizEndSlider = document.getElementById('quiz-end-slider');
+const quizUsePlayerStartBtn = document.getElementById('quiz-use-player-start-btn');
+const quizUsePlayerEndBtn = document.getElementById('quiz-use-player-end-btn');
+const quizStartPlus1mBtn = document.getElementById('quiz-start-plus-1m-btn');
+const quizStartMinus1mBtn = document.getElementById('quiz-start-minus-1m-btn');
+const quizEndPlus1mBtn = document.getElementById('quiz-end-plus-1m-btn');
+const quizEndMinus1mBtn = document.getElementById('quiz-end-minus-1m-btn');
+const quizChaptersContainer = document.getElementById('quiz-chapters-container');
+const quizChaptersList = document.getElementById('quiz-chapters-list');
+const quizChaptersCount = document.getElementById('quiz-chapters-count');
+const quizRangeStatus = document.getElementById('quiz-range-status');
+const quizRangeStatusText = document.getElementById('quiz-range-status-text');
+
+let quizGenerationMode = 'full'; // 'full' | 'section'
+let quizSectionStartSec = 0;
+let quizSectionEndSec = 0;
+let quizMaxDurationSec = 0;
+let quizRangeInputError = null;
+let currentVideoChapters = [];
 const quizLoadingSpinner = document.getElementById('quiz-loading-spinner');
 const quizLoadingMsg = document.getElementById('quiz-loading-msg');
 const quizProgressPercent = document.getElementById('quiz-progress-percent');
@@ -173,6 +201,31 @@ const quizSingleIndicator = document.getElementById('quiz-single-indicator');
 
 let currentQuizViewMode = localStorage.getItem('quiz_view_mode') || 'single';
 let currentQuestionIndex = 0;
+
+// Quiz Parts & Start Question Range Modal DOM
+const openQuizRangeBtn = document.getElementById('open-quiz-range-btn');
+const activeQuizRangeLabel = document.getElementById('active-quiz-range-label');
+const finishNextPartBtn = document.getElementById('finish-next-part-btn');
+const finishNextPartLabel = document.getElementById('finish-next-part-label');
+const finishChoosePartBtn = document.getElementById('finish-choose-part-btn');
+const quizRangeModal = document.getElementById('quiz-range-modal');
+const closeQuizRangeModalBtn = document.getElementById('close-quiz-range-modal-btn');
+const cancelQuizRangeBtn = document.getElementById('cancel-quiz-range-btn');
+const rangeModalQuizTitle = document.getElementById('range-modal-quiz-title');
+const rangeModalQuizSubtitle = document.getElementById('range-modal-quiz-subtitle');
+const rangePresetUnsolvedBtn = document.getElementById('range-preset-unsolved-btn');
+const rangePresetFullBtn = document.getElementById('range-preset-full-btn');
+const rangeStartQInput = document.getElementById('range-start-q-input');
+const rangeEndQInput = document.getElementById('range-end-q-input');
+const rangeSelectionSummary = document.getElementById('range-selection-summary');
+const rangeKeepAnswersCb = document.getElementById('range-keep-answers-cb');
+const rangePartsGrid = document.getElementById('range-parts-grid');
+const rangeClearProgressBtn = document.getElementById('range-clear-progress-btn');
+const applyQuizRangeBtn = document.getElementById('apply-quiz-range-btn');
+const applyQuizRangeLabel = document.getElementById('apply-quiz-range-label');
+
+let rangeModalTargetQuiz = null;
+let rangeModalChunkSize = 50;
 
 // Auth & Cloud User State (MongoDB) - Safely parsed with zero crash on corrupted data
 let currentUser = null;
@@ -758,10 +811,88 @@ function setupEventListeners() {
 
   // Quiz Arena Buttons
   generateQuizBtn.addEventListener('click', handleGenerateQuiz);
+  if (quizModeFullBtn) {
+    quizModeFullBtn.addEventListener('click', () => setQuizGenerationMode('full'));
+  }
+  if (quizModeSectionBtn) {
+    quizModeSectionBtn.addEventListener('click', () => setQuizGenerationMode('section'));
+  }
+  if (quizResetRangeBtn) {
+    quizResetRangeBtn.addEventListener('click', () => initQuizSectionRange(currentData));
+  }
+  if (quizStartSlider) {
+    quizStartSlider.addEventListener('input', () => {
+      quizRangeInputError = null;
+      const val = parseInt(quizStartSlider.value, 10) || 0;
+      quizSectionStartSec = Math.min(val, Math.max(0, quizSectionEndSec - 1));
+      quizStartSlider.value = quizSectionStartSec;
+      if (quizStartTimeInput) quizStartTimeInput.value = formatTimestamp(quizSectionStartSec);
+      updateQuizRangeUI();
+    });
+  }
+  if (quizEndSlider) {
+    quizEndSlider.addEventListener('input', () => {
+      quizRangeInputError = null;
+      const val = parseInt(quizEndSlider.value, 10) || 0;
+      quizSectionEndSec = Math.max(val, Math.min(quizMaxDurationSec, quizSectionStartSec + 1));
+      quizEndSlider.value = quizSectionEndSec;
+      if (quizEndTimeInput) quizEndTimeInput.value = formatTimestamp(quizSectionEndSec);
+      updateQuizRangeUI();
+    });
+  }
+  if (quizStartTimeInput) {
+    quizStartTimeInput.addEventListener('change', () => applyTimeInputChange('start'));
+    quizStartTimeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyTimeInputChange('start');
+      }
+    });
+  }
+  if (quizEndTimeInput) {
+    quizEndTimeInput.addEventListener('change', () => applyTimeInputChange('end'));
+    quizEndTimeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyTimeInputChange('end');
+      }
+    });
+  }
+  if (quizUsePlayerStartBtn) {
+    quizUsePlayerStartBtn.addEventListener('click', () => applyPlayerTimeToRange('start'));
+  }
+  if (quizUsePlayerEndBtn) {
+    quizUsePlayerEndBtn.addEventListener('click', () => applyPlayerTimeToRange('end'));
+  }
+  if (quizStartPlus1mBtn) {
+    quizStartPlus1mBtn.addEventListener('click', () => adjustRangeBySeconds('start', 60));
+  }
+  if (quizStartMinus1mBtn) {
+    quizStartMinus1mBtn.addEventListener('click', () => adjustRangeBySeconds('start', -60));
+  }
+  if (quizEndPlus1mBtn) {
+    quizEndPlus1mBtn.addEventListener('click', () => adjustRangeBySeconds('end', 60));
+  }
+  if (quizEndMinus1mBtn) {
+    quizEndMinus1mBtn.addEventListener('click', () => adjustRangeBySeconds('end', -60));
+  }
   retakeQuizBtn.addEventListener('click', resetCurrentQuiz);
   finishRetakeBtn.addEventListener('click', resetCurrentQuiz);
   if (finishLibraryBtn) {
     finishLibraryBtn.addEventListener('click', () => switchPage('library'));
+  }
+  if (finishChoosePartBtn) {
+    finishChoosePartBtn.addEventListener('click', () => {
+      if (currentQuizData) openQuizRangeModal(currentQuizData);
+    });
+  }
+  if (finishNextPartBtn) {
+    finishNextPartBtn.addEventListener('click', handleStartNextQuizPart);
+  }
+  if (openQuizRangeBtn) {
+    openQuizRangeBtn.addEventListener('click', () => {
+      if (currentQuizData) openQuizRangeModal(currentQuizData);
+    });
   }
   downloadQuizJsonBtn.addEventListener('click', downloadQuizAsJson);
   downloadQuizTextBtn.addEventListener('click', downloadQuizAsPrintableText);
@@ -797,8 +928,10 @@ function setupEventListeners() {
   }
   if (quizPrevQBtn) {
     quizPrevQBtn.addEventListener('click', () => {
-      if (currentQuestionIndex > 0) {
+      const { startIdx } = getNormalizedQuizRange();
+      if (currentQuestionIndex > startIdx) {
         currentQuestionIndex--;
+        saveCurrentQuizProgress();
         updateQuizViewDisplay();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -806,8 +939,10 @@ function setupEventListeners() {
   }
   if (quizNextQBtn) {
     quizNextQBtn.addEventListener('click', () => {
-      if (currentQuizData && currentQuestionIndex < currentQuizData.questions.length - 1) {
+      const { endIdx } = getNormalizedQuizRange();
+      if (currentQuizData && currentQuestionIndex < endIdx) {
         currentQuestionIndex++;
+        saveCurrentQuizProgress();
         updateQuizViewDisplay();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -817,14 +952,18 @@ function setupEventListeners() {
   // Keyboard navigation for 1-by-1 Focus Mode (Left / Right Arrow Keys)
   document.addEventListener('keydown', (e) => {
     if (activePage !== 'quiz' || currentQuizViewMode !== 'single' || !currentQuizData) return;
+    if (quizRangeModal && !quizRangeModal.classList.contains('hidden')) return;
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
 
-    if (e.key === 'ArrowLeft' && currentQuestionIndex > 0) {
+    const { startIdx, endIdx } = getNormalizedQuizRange();
+    if (e.key === 'ArrowLeft' && currentQuestionIndex > startIdx) {
       currentQuestionIndex--;
+      saveCurrentQuizProgress();
       updateQuizViewDisplay();
-    } else if (e.key === 'ArrowRight' && currentQuestionIndex < currentQuizData.questions.length - 1) {
+    } else if (e.key === 'ArrowRight' && currentQuestionIndex < endIdx) {
       currentQuestionIndex++;
+      saveCurrentQuizProgress();
       updateQuizViewDisplay();
     }
   });
@@ -972,9 +1111,9 @@ function setupEventListeners() {
   }
   if (toggleDeletePwdEye && deletePasswordInput && deletePwdEyeIcon) {
     toggleDeletePwdEye.addEventListener('click', () => {
-      const isPwd = deletePasswordInput.type === 'password';
-      deletePasswordInput.type = isPwd ? 'text' : 'password';
-      deletePwdEyeIcon.className = isPwd ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
+      const isMasked = deletePasswordInput.style.webkitTextSecurity !== 'none';
+      deletePasswordInput.style.webkitTextSecurity = isMasked ? 'none' : 'disc';
+      deletePwdEyeIcon.className = isMasked ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye';
     });
   }
   if (copySharePinBtn) {
@@ -1346,6 +1485,7 @@ function displayVideoResults(data) {
   }
 
   renderTranscript();
+  initQuizSectionRange(data);
   resultSection.classList.remove('hidden');
   resultSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1454,11 +1594,324 @@ function startQuizProgressController(numQuestions) {
   };
 }
 
+function parseTimestampInput(raw) {
+  if (raw === null || raw === undefined) return null;
+  const cleaned = String(raw).trim();
+  if (!cleaned) return null;
+
+  if (/^\d+$/.test(cleaned)) {
+    const secs = parseInt(cleaned, 10);
+    return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  }
+
+  const parts = cleaned.split(':');
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  if (!parts.every(p => /^\d+$/.test(p))) return null;
+
+  const nums = parts.map(p => parseInt(p, 10));
+  if (parts.length === 2) {
+    const [m, s] = nums;
+    if (s >= 60) return null;
+    return m * 60 + s;
+  } else {
+    const [h, m, s] = nums;
+    if (m >= 60 || s >= 60) return null;
+    return h * 3600 + m * 60 + s;
+  }
+}
+
+function getTranscriptDurationSeconds(data) {
+  if (!data) return 60;
+  if (typeof data.duration_seconds === 'number' && data.duration_seconds > 0) {
+    return Math.max(1, Math.ceil(data.duration_seconds));
+  }
+  if (Array.isArray(data.snippets) && data.snippets.length > 0) {
+    const last = data.snippets[data.snippets.length - 1];
+    return Math.max(1, Math.ceil((last.start || 0) + (last.duration || 5)));
+  }
+  return 60;
+}
+
+function getFilteredSectionTranscript(data, startSec, endSec) {
+  if (!data) return { text: '', lineCount: 0, wordCount: 0 };
+
+  if (Array.isArray(data.snippets) && data.snippets.length > 0) {
+    const matched = data.snippets.filter(s => {
+      const st = Number(s.start || 0);
+      return st >= startSec && st <= endSec;
+    });
+    const text = matched.map(s => `[${s.formatted_time || formatTimestamp(s.start)}] ${s.text}`).join('\n');
+    const wordCount = matched.reduce((acc, s) => acc + (s.text ? s.text.trim().split(/\s+/).filter(Boolean).length : 0), 0);
+    return { text, lineCount: matched.length, wordCount };
+  }
+
+  if (data.timestamped_text) {
+    const lines = data.timestamped_text.split(/\r?\n/);
+    const matchedLines = [];
+    let wordCount = 0;
+    for (const line of lines) {
+      const m = line.trim().match(/^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.*)$/);
+      if (m) {
+        const sec = parseTimestampInput(m[1]);
+        if (sec !== null && sec >= startSec && sec <= endSec) {
+          matchedLines.push(line.trim());
+          wordCount += m[2].trim().split(/\s+/).filter(Boolean).length;
+        }
+      }
+    }
+    return { text: matchedLines.join('\n'), lineCount: matchedLines.length, wordCount };
+  }
+
+  return { text: '', lineCount: 0, wordCount: 0 };
+}
+
+function setQuizGenerationMode(mode) {
+  quizGenerationMode = mode === 'section' ? 'section' : 'full';
+  const isSection = quizGenerationMode === 'section';
+
+  if (quizModeFullBtn && quizModeSectionBtn) {
+    if (isSection) {
+      quizModeFullBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 text-slate-400 hover:text-white cursor-pointer';
+      quizModeSectionBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 bg-rose-600 text-white shadow-sm cursor-pointer';
+    } else {
+      quizModeFullBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 bg-rose-600 text-white shadow-sm cursor-pointer';
+      quizModeSectionBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 text-slate-400 hover:text-white cursor-pointer';
+    }
+  }
+
+  if (quizSectionRangePanel) {
+    if (isSection) {
+      quizSectionRangePanel.classList.remove('hidden');
+      if (currentData && quizMaxDurationSec <= 0) {
+        initQuizSectionRange(currentData);
+      } else {
+        updateQuizRangeUI();
+      }
+    } else {
+      quizSectionRangePanel.classList.add('hidden');
+    }
+  }
+}
+
+function initQuizSectionRange(data) {
+  quizMaxDurationSec = getTranscriptDurationSeconds(data);
+  quizSectionStartSec = 0;
+  quizSectionEndSec = quizMaxDurationSec;
+  quizRangeInputError = null;
+
+  if (quizVideoMaxDuration) {
+    quizVideoMaxDuration.textContent = `Max: ${formatTimestamp(quizMaxDurationSec)}`;
+  }
+  if (quizStartSlider) {
+    quizStartSlider.min = 0;
+    quizStartSlider.max = quizMaxDurationSec;
+    quizStartSlider.value = 0;
+  }
+  if (quizEndSlider) {
+    quizEndSlider.min = 0;
+    quizEndSlider.max = quizMaxDurationSec;
+    quizEndSlider.value = quizMaxDurationSec;
+  }
+  if (quizStartTimeInput) {
+    quizStartTimeInput.value = formatTimestamp(0);
+  }
+  if (quizEndTimeInput) {
+    quizEndTimeInput.value = formatTimestamp(quizMaxDurationSec);
+  }
+  updateQuizRangeUI();
+  fetchVideoChapters(data?.video_id);
+}
+
+function adjustRangeBySeconds(which, deltaSec) {
+  quizRangeInputError = null;
+  if (which === 'start') {
+    const next = Math.max(0, Math.min(quizMaxDurationSec, quizSectionStartSec + deltaSec));
+    quizSectionStartSec = next;
+    if (quizStartTimeInput) quizStartTimeInput.value = formatTimestamp(next);
+    if (quizStartSlider) quizStartSlider.value = next;
+  } else {
+    const next = Math.max(0, Math.min(quizMaxDurationSec, quizSectionEndSec + deltaSec));
+    quizSectionEndSec = next;
+    if (quizEndTimeInput) quizEndTimeInput.value = formatTimestamp(next);
+    if (quizEndSlider) quizEndSlider.value = next;
+  }
+  updateQuizRangeUI();
+}
+
+async function fetchVideoChapters(videoId) {
+  currentVideoChapters = [];
+  renderQuizChapters([]);
+  if (!videoId) return;
+
+  try {
+    const res = await fetch(`/api/chapters?url=${encodeURIComponent(videoId)}`);
+    if (!res.ok) return;
+    const payload = await res.json();
+    // Ensure user hasn't switched to a different video while loading
+    if (currentVideoId && currentVideoId !== videoId) return;
+    currentVideoChapters = Array.isArray(payload.chapters) ? payload.chapters : [];
+    renderQuizChapters(currentVideoChapters);
+  } catch (e) {
+    // Silently ignore if chapters unavailable
+  }
+}
+
+function renderQuizChapters(chapters) {
+  if (!quizChaptersContainer || !quizChaptersList) return;
+  quizChaptersList.innerHTML = '';
+
+  if (!chapters || chapters.length < 2) {
+    quizChaptersContainer.classList.add('hidden');
+    if (quizChaptersCount) quizChaptersCount.textContent = '';
+    return;
+  }
+
+  quizChaptersContainer.classList.remove('hidden');
+  if (quizChaptersCount) quizChaptersCount.textContent = `${chapters.length} sections`;
+
+  chapters.forEach((ch) => {
+    const endSec = ch.end_time !== null && ch.end_time !== undefined ? ch.end_time : quizMaxDurationSec;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'quiz-chapter-pill px-2.5 py-1 rounded-lg bg-surface-900 hover:bg-rose-500/20 border border-surface-700 hover:border-rose-500/50 text-[11px] text-slate-300 hover:text-white transition-all flex items-center gap-1.5 cursor-pointer text-left';
+    btn.innerHTML = `<span class="font-mono text-rose-400 font-bold">${ch.formatted_start}</span><span class="truncate max-w-[180px]">${escapeHtml(ch.title)}</span>`;
+    btn.title = `${ch.formatted_start} - ${formatTimestamp(endSec)}: ${ch.title}`;
+
+    btn.addEventListener('click', () => {
+      quizRangeInputError = null;
+      quizSectionStartSec = Math.max(0, Math.min(quizMaxDurationSec, ch.start_time));
+      quizSectionEndSec = Math.max(quizSectionStartSec + 1, Math.min(quizMaxDurationSec, endSec));
+      if (quizStartTimeInput) quizStartTimeInput.value = formatTimestamp(quizSectionStartSec);
+      if (quizEndTimeInput) quizEndTimeInput.value = formatTimestamp(quizSectionEndSec);
+      if (quizStartSlider) quizStartSlider.value = quizSectionStartSec;
+      if (quizEndSlider) quizEndSlider.value = quizSectionEndSec;
+
+      document.querySelectorAll('.quiz-chapter-pill').forEach(el => {
+        el.classList.remove('border-rose-500', 'bg-rose-500/20', 'text-white');
+      });
+      btn.classList.add('border-rose-500', 'bg-rose-500/20', 'text-white');
+
+      updateQuizRangeUI();
+    });
+
+    quizChaptersList.appendChild(btn);
+  });
+}
+
+function applyTimeInputChange(which, silent = false) {
+  const inputEl = which === 'start' ? quizStartTimeInput : quizEndTimeInput;
+  const sliderEl = which === 'start' ? quizStartSlider : quizEndSlider;
+  if (!inputEl) return;
+
+  const parsed = parseTimestampInput(inputEl.value);
+  if (parsed === null) {
+    quizRangeInputError = `Invalid ${which === 'start' ? 'Start' : 'End'} time format. Use MM:SS or HH:MM:SS (e.g., 05:30).`;
+    if (!silent) showToast(quizRangeInputError, 'error');
+    updateQuizRangeUI();
+    return;
+  }
+
+  quizRangeInputError = null;
+  const clamped = Math.max(0, Math.min(quizMaxDurationSec, parsed));
+  if (which === 'start') {
+    quizSectionStartSec = clamped;
+  } else {
+    quizSectionEndSec = clamped;
+  }
+  inputEl.value = formatTimestamp(clamped);
+  if (sliderEl) sliderEl.value = clamped;
+  updateQuizRangeUI();
+}
+
+function applyPlayerTimeToRange(which) {
+  if (!ytPlayer || !ytPlayerReady || typeof ytPlayer.getCurrentTime !== 'function') {
+    showToast('Open and play the video player first to grab its current timestamp.', 'info');
+    return;
+  }
+  const currentSec = Math.max(0, Math.min(quizMaxDurationSec, Math.floor(ytPlayer.getCurrentTime() || 0)));
+  quizRangeInputError = null;
+  if (which === 'start') {
+    quizSectionStartSec = currentSec;
+    if (quizStartTimeInput) quizStartTimeInput.value = formatTimestamp(currentSec);
+    if (quizStartSlider) quizStartSlider.value = currentSec;
+  } else {
+    quizSectionEndSec = currentSec;
+    if (quizEndTimeInput) quizEndTimeInput.value = formatTimestamp(currentSec);
+    if (quizEndSlider) quizEndSlider.value = currentSec;
+  }
+  updateQuizRangeUI();
+  showToast(`Set ${which === 'start' ? 'Start' : 'End'} Time to ${formatTimestamp(currentSec)}`, 'success');
+}
+
+function updateQuizRangeUI() {
+  if (!quizRangeStatus || !quizRangeStatusText) return;
+
+  const setStatusStyle = (isError) => {
+    if (isError) {
+      quizRangeStatus.className = 'text-xs rounded-xl px-3 py-2 bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center justify-between gap-2 flex-wrap';
+    } else {
+      quizRangeStatus.className = 'text-xs rounded-xl px-3 py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center justify-between gap-2 flex-wrap';
+    }
+  };
+
+  if (quizRangeInputError) {
+    setStatusStyle(true);
+    quizRangeStatusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1.5"></i>${quizRangeInputError}`;
+    return;
+  }
+
+  if (quizSectionStartSec >= quizSectionEndSec) {
+    setStatusStyle(true);
+    quizRangeStatusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1.5"></i>Start time (${formatTimestamp(quizSectionStartSec)}) must be before End time (${formatTimestamp(quizSectionEndSec)}).`;
+    return;
+  }
+
+  const filtered = getFilteredSectionTranscript(currentData, quizSectionStartSec, quizSectionEndSec);
+  if (filtered.lineCount === 0 || !filtered.text.trim()) {
+    setStatusStyle(true);
+    quizRangeStatusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1.5"></i>No transcript captions found between ${formatTimestamp(quizSectionStartSec)} and ${formatTimestamp(quizSectionEndSec)}.`;
+    return;
+  }
+
+  setStatusStyle(false);
+  const sectionDur = quizSectionEndSec - quizSectionStartSec;
+  quizRangeStatusText.innerHTML = `<i class="fa-solid fa-circle-check mr-1.5"></i>Selected: <strong>${formatTimestamp(quizSectionStartSec)} → ${formatTimestamp(quizSectionEndSec)}</strong> (Duration: ${formatTimestamp(sectionDur)}) • ${filtered.lineCount.toLocaleString()} captions (~${filtered.wordCount.toLocaleString()} words)`;
+}
+
 async function handleGenerateQuiz() {
   if (!currentData) {
     showToast('Please load a video transcript first on the Home page!', 'error');
     switchPage('home');
     return;
+  }
+
+  let transcriptToSend = currentData.timestamped_text;
+  let sectionStartPayload = null;
+  let sectionEndPayload = null;
+
+  if (quizGenerationMode === 'section') {
+    applyTimeInputChange('start', true);
+    if (quizRangeInputError) {
+      showToast(quizRangeInputError, 'error');
+      return;
+    }
+    applyTimeInputChange('end', true);
+    if (quizRangeInputError) {
+      showToast(quizRangeInputError, 'error');
+      return;
+    }
+    if (quizSectionStartSec >= quizSectionEndSec) {
+      showToast('Start time must be before End time!', 'error');
+      return;
+    }
+    const filtered = getFilteredSectionTranscript(currentData, quizSectionStartSec, quizSectionEndSec);
+    if (filtered.lineCount === 0 || !filtered.text.trim()) {
+      showToast('No transcript content found in the selected time range. Please widen the section.', 'error');
+      return;
+    }
+    transcriptToSend = filtered.text;
+    sectionStartPayload = quizSectionStartSec;
+    sectionEndPayload = quizSectionEndSec;
   }
 
   let numQuestions = 25;
@@ -1478,18 +1931,27 @@ async function handleGenerateQuiz() {
   const progressTracker = startQuizProgressController(numQuestions);
 
   try {
-    const customTitle = customQuizTitleInput && customQuizTitleInput.value.trim() ? customQuizTitleInput.value.trim() : (currentData?.title || 'Video Quiz');
+    const defaultTitle = quizGenerationMode === 'section'
+      ? `${currentData?.title || 'Video Quiz'} (${formatTimestamp(sectionStartPayload)} - ${formatTimestamp(sectionEndPayload)})`
+      : (currentData?.title || 'Video Quiz');
+    const customTitle = customQuizTitleInput && customQuizTitleInput.value.trim() ? customQuizTitleInput.value.trim() : defaultTitle;
+
+    const requestBody = {
+      video_id: currentVideoId,
+      transcript_text: transcriptToSend,
+      title: customTitle,
+      num_questions: numQuestions,
+      difficulty: 'all'
+    };
+    if (quizGenerationMode === 'section') {
+      requestBody.start_time = sectionStartPayload;
+      requestBody.end_time = sectionEndPayload;
+    }
 
     const res = await fetch('/api/generate-quiz', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        video_id: currentVideoId,
-        transcript_text: currentData.timestamped_text,
-        title: customTitle,
-        num_questions: numQuestions,
-        difficulty: 'all'
-      })
+      body: JSON.stringify(requestBody)
     });
 
     const quizData = await res.json();
@@ -1505,7 +1967,13 @@ async function handleGenerateQuiz() {
 
     // 1. Instantly switch to Quiz Arena & Render questions (0ms UI latency)
     switchPage('quiz');
-    resetCurrentQuiz();
+    startQuizSession({
+      rangeStart: 1,
+      rangeEnd: quizData.questions.length,
+      keepAnswers: false,
+      startAtIdx: 0,
+      saveProgress: false
+    });
     showToast(`✨ Generated ${quizData.total_questions} pure concept MCQs! Ready to practice.`, 'success');
 
     // 2. Non-blocking Background Auto-Save to MongoDB & Local Cache
@@ -1529,21 +1997,228 @@ async function handleGenerateQuiz() {
   }
 }
 
-function resetCurrentQuiz() {
-  if (!currentQuizData) return;
+// ----------------------------------------------------
+// QUIZ PROGRESS PERSISTENCE & RANGE / PART ENGINE
+// ----------------------------------------------------
+const QUIZ_PROGRESS_STORAGE_KEY = 'yt_quiz_progress_map_v1';
 
-  quizUserAnswers = {};
-  quizScore = { correct: 0, wrong: 0 };
-  currentQuestionIndex = 0;
+function getQuizProgressKey(quiz) {
+  if (!quiz) return null;
+  const key = quiz.storageId || quiz.id || quiz.code || quiz.share_code;
+  return key ? String(key) : null;
+}
+
+function getAllQuizProgressMap() {
+  try {
+    const raw = localStorage.getItem(QUIZ_PROGRESS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveQuizProgressMap(map) {
+  try {
+    // Keep at most 150 most recently updated quiz progress entries to avoid storage bloat
+    const entries = Object.entries(map);
+    if (entries.length > 150) {
+      entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
+      map = Object.fromEntries(entries.slice(0, 150));
+    }
+    localStorage.setItem(QUIZ_PROGRESS_STORAGE_KEY, JSON.stringify(map));
+  } catch (err) {
+    console.warn('[QuizProgress] Failed to save progress:', err);
+  }
+}
+
+function getQuizProgress(quiz) {
+  const key = getQuizProgressKey(quiz);
+  if (!key) return null;
+  const map = getAllQuizProgressMap();
+  if (map[key]) return map[key];
+  const altCode = quiz.code || quiz.share_code;
+  if (altCode && map[String(altCode)]) return map[String(altCode)];
+  return null;
+}
+
+function saveCurrentQuizProgress() {
+  if (!currentQuizData || !currentQuizData.questions) return;
+  const key = getQuizProgressKey(currentQuizData);
+  if (!key) return;
+  const { start, end } = getNormalizedQuizRange();
+  const map = getAllQuizProgressMap();
+  map[key] = {
+    answers: { ...quizUserAnswers },
+    currentQuestionIndex,
+    rangeStart: start,
+    rangeEnd: end,
+    partSize: rangeModalChunkSize,
+    totalQuestions: currentQuizData.questions.length,
+    updatedAt: Date.now()
+  };
+  saveQuizProgressMap(map);
+}
+
+function clearQuizProgress(quiz) {
+  const key = getQuizProgressKey(quiz);
+  if (!key) return;
+  const map = getAllQuizProgressMap();
+  delete map[key];
+  if (quiz?.code && map[String(quiz.code)]) delete map[String(quiz.code)];
+  saveQuizProgressMap(map);
+}
+
+function getNormalizedQuizRange(quiz = currentQuizData, rangeObj = quizActiveRange) {
+  const total = quiz && quiz.questions ? quiz.questions.length : 0;
+  if (total === 0) {
+    return { start: 1, end: 0, startIdx: 0, endIdx: -1, total: 0, count: 0, isSubRange: false };
+  }
+  const rawStart = rangeObj ? parseInt(rangeObj.start, 10) : 1;
+  const rawEnd = rangeObj ? parseInt(rangeObj.end, 10) : total;
+  const start = Math.max(1, Math.min(total, isNaN(rawStart) ? 1 : rawStart));
+  const end = Math.max(start, Math.min(total, isNaN(rawEnd) ? total : rawEnd));
+  return {
+    start,
+    end,
+    startIdx: start - 1,
+    endIdx: end - 1,
+    total,
+    count: end - start + 1,
+    isSubRange: start > 1 || end < total
+  };
+}
+
+function recalculateQuizScoreForRange() {
+  const { startIdx, endIdx } = getNormalizedQuizRange();
+  let correct = 0;
+  let wrong = 0;
+  let answeredInRange = 0;
+  if (currentQuizData && currentQuizData.questions) {
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const q = currentQuizData.questions[idx];
+      if (!q) continue;
+      const qid = q.id || idx + 1;
+      const ans = quizUserAnswers[qid];
+      if (ans) {
+        answeredInRange++;
+        const corr = (q.correct_answer || '').trim().charAt(0).toUpperCase();
+        if (ans === corr) correct++;
+        else wrong++;
+      }
+    }
+  }
+  quizScore = { correct, wrong, answeredInRange };
+}
+
+function findSmartResumeIndex(quiz, answersMap, startIdx, endIdx, preferredIdx = null) {
+  if (!quiz || !quiz.questions || endIdx < startIdx) return 0;
+  if (preferredIdx !== null && preferredIdx >= startIdx && preferredIdx <= endIdx) {
+    const prefQ = quiz.questions[preferredIdx];
+    const prefQid = prefQ ? (prefQ.id || preferredIdx + 1) : null;
+    if (prefQid && !answersMap[prefQid]) {
+      return preferredIdx;
+    }
+    // If preferredIdx is already answered, jump to the next unanswered question after it
+    for (let i = preferredIdx + 1; i <= endIdx; i++) {
+      const q = quiz.questions[i];
+      const qid = q.id || i + 1;
+      if (!answersMap[qid]) return i;
+    }
+  }
+  for (let i = startIdx; i <= endIdx; i++) {
+    const q = quiz.questions[i];
+    const qid = q.id || i + 1;
+    if (!answersMap[qid]) return i;
+  }
+  if (preferredIdx !== null && preferredIdx >= startIdx && preferredIdx <= endIdx) {
+    return preferredIdx;
+  }
+  return startIdx;
+}
+
+function updateActiveQuizRangeBadge() {
+  if (!activeQuizRangeLabel || !openQuizRangeBtn) return;
+  const { start, end, total, isSubRange } = getNormalizedQuizRange();
+  if (total === 0) {
+    activeQuizRangeLabel.textContent = 'Parts';
+    return;
+  }
+  if (isSubRange) {
+    activeQuizRangeLabel.textContent = `Q${start}–${end} / ${total}`;
+    openQuizRangeBtn.className = 'px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/50 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm';
+  } else {
+    activeQuizRangeLabel.textContent = `Parts (${total})`;
+    openQuizRangeBtn.className = 'px-2.5 py-1 bg-surface-800 hover:bg-surface-750 text-amber-300 hover:text-amber-200 border border-amber-500/35 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm';
+  }
+}
+
+function startQuizSession(options = {}) {
+  if (!currentQuizData || !currentQuizData.questions) return;
+  const total = currentQuizData.questions.length;
+  const saved = options.restoreProgress ? getQuizProgress(currentQuizData) : null;
+
+  if (options.rangeStart != null || options.rangeEnd != null) {
+    quizActiveRange = {
+      start: options.rangeStart ?? 1,
+      end: options.rangeEnd ?? total
+    };
+  } else if (saved && saved.rangeStart != null && saved.rangeEnd != null) {
+    quizActiveRange = {
+      start: Math.max(1, Math.min(total, saved.rangeStart)),
+      end: Math.max(1, Math.min(total, saved.rangeEnd))
+    };
+    if (quizActiveRange.end < quizActiveRange.start) {
+      quizActiveRange = { start: 1, end: total };
+    }
+  } else {
+    quizActiveRange = { start: 1, end: total };
+  }
+
+  if (options.keepAnswers !== false && saved && saved.answers && typeof saved.answers === 'object') {
+    quizUserAnswers = { ...saved.answers };
+  } else if (options.preserveCurrentAnswers) {
+    // keep current quizUserAnswers in memory
+  } else {
+    quizUserAnswers = {};
+  }
+
+  const { startIdx, endIdx, count } = getNormalizedQuizRange();
+
+  if (options.clearRangeAnswers) {
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const q = currentQuizData.questions[idx];
+      if (!q) continue;
+      const qid = q.id || idx + 1;
+      delete quizUserAnswers[qid];
+    }
+  }
+
+  if (options.startAtIdx != null) {
+    currentQuestionIndex = Math.max(startIdx, Math.min(endIdx, options.startAtIdx));
+  } else if (saved && options.restoreProgress) {
+    currentQuestionIndex = findSmartResumeIndex(
+      currentQuizData,
+      quizUserAnswers,
+      startIdx,
+      endIdx,
+      typeof saved.currentQuestionIndex === 'number' ? saved.currentQuestionIndex : null
+    );
+  } else {
+    currentQuestionIndex = startIdx;
+  }
+
   isGlobalHindi = false;
   globalLangLabel.textContent = 'All in Hindi';
-  quizResultsCard.classList.add('hidden');
+
+  recalculateQuizScoreForRange();
 
   activeQuizTitle.textContent = currentQuizData.title || 'Video Quiz';
   if (activeQuizSectionBadge) {
     activeQuizSectionBadge.textContent = currentQuizData.section || 'General';
   }
 
+  updateActiveQuizRangeBadge();
   updateQuizScoreUI();
   if (currentQuizData.code) {
     updateAutoSaveUI(currentUser ? 'saved_cloud' : 'saved_local', currentQuizData.code);
@@ -1552,15 +2227,69 @@ function resetCurrentQuiz() {
   }
   renderQuizPlayer();
 
+  if (count > 0 && quizScore.answeredInRange === count) {
+    showQuizResults(true);
+  } else {
+    quizResultsCard.classList.add('hidden');
+  }
+
+  if (options.saveProgress !== false && (options.rangeStart != null || options.rangeEnd != null || options.clearRangeAnswers)) {
+    saveCurrentQuizProgress();
+  }
+
   const emptyCard = document.getElementById('quiz-empty-card');
   if (emptyCard) emptyCard.classList.add('hidden');
   quizPlayerCard.classList.remove('hidden');
+
+  return {
+    resumed: !!(saved && options.restoreProgress && (Object.keys(quizUserAnswers).length > 0 || currentQuestionIndex > 0 || quizActiveRange.start > 1 || quizActiveRange.end < total)),
+    answeredTotal: Object.keys(quizUserAnswers).length,
+    currentQNum: currentQuestionIndex + 1
+  };
+}
+
+function resetCurrentQuiz() {
+  if (!currentQuizData || !currentQuizData.questions) return;
+  const { startIdx, endIdx, isSubRange } = getNormalizedQuizRange();
+
+  if (isSubRange) {
+    // Clear answers only for the active part/range, keeping other parts intact
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const q = currentQuizData.questions[idx];
+      if (!q) continue;
+      const qid = q.id || idx + 1;
+      delete quizUserAnswers[qid];
+    }
+    currentQuestionIndex = startIdx;
+    saveCurrentQuizProgress();
+    startQuizSession({
+      rangeStart: quizActiveRange.start,
+      rangeEnd: quizActiveRange.end,
+      preserveCurrentAnswers: true,
+      startAtIdx: startIdx,
+      saveProgress: true
+    });
+    showToast(`Reset questions Q${quizActiveRange.start}–${quizActiveRange.end}.`, 'info');
+  } else {
+    quizUserAnswers = {};
+    clearQuizProgress(currentQuizData);
+    startQuizSession({
+      rangeStart: 1,
+      rangeEnd: currentQuizData.questions.length,
+      keepAnswers: false,
+      startAtIdx: 0,
+      saveProgress: false
+    });
+  }
 }
 
 function renderQuizPlayer() {
   quizQuestionsList.innerHTML = '';
+  const { startIdx, endIdx } = getNormalizedQuizRange();
 
-  currentQuizData.questions.forEach((q, idx) => {
+  for (let idx = startIdx; idx <= endIdx; idx++) {
+    const q = currentQuizData.questions[idx];
+    if (!q) continue;
     const qCard = document.createElement('div');
     const qid = q.id || idx + 1;
     qCard.id = `q-card-${qid}`;
@@ -1575,7 +2304,7 @@ function renderQuizPlayer() {
     qCard.innerHTML = `
       <div class="flex items-center justify-between text-xs pb-1 border-b border-surface-850">
         <div class="flex items-center gap-2">
-          <span class="w-6 h-6 rounded-lg bg-surface-850 font-mono font-bold text-slate-300 flex items-center justify-center text-xs shadow-inner">
+          <span class="min-w-6 h-6 px-1.5 rounded-lg bg-surface-850 font-mono font-bold text-slate-300 flex items-center justify-center text-xs shadow-inner">
             ${idx + 1}
           </span>
           <span class="text-[11px] text-slate-400 font-medium">${q.difficulty || 'Concept'}</span>
@@ -1692,7 +2421,7 @@ function renderQuizPlayer() {
     `;
 
     quizQuestionsList.appendChild(qCard);
-  });
+  }
 
   // Attach option clicks
   document.querySelectorAll('.quiz-option-btn').forEach(btn => {
@@ -1736,9 +2465,9 @@ function updateQuizViewDisplay() {
     return;
   }
 
-  const total = currentQuizData.questions.length;
-  if (currentQuestionIndex >= total) {
-    currentQuestionIndex = Math.max(0, total - 1);
+  const { startIdx, endIdx, total } = getNormalizedQuizRange();
+  if (currentQuestionIndex < startIdx || currentQuestionIndex > endIdx) {
+    currentQuestionIndex = startIdx;
   }
 
   // Update mode toggle buttons
@@ -1757,19 +2486,24 @@ function updateQuizViewDisplay() {
     if (quizJumpNavContainer) quizJumpNavContainer.classList.remove('hidden');
     if (quizSingleNavContainer) quizSingleNavContainer.classList.remove('hidden');
 
-    // Show ONLY active question card
-    currentQuizData.questions.forEach((q, idx) => {
+    // Show ONLY active question card within active range
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const q = currentQuizData.questions[idx];
+      if (!q) continue;
       const qid = q.id || idx + 1;
       const card = document.getElementById(`q-card-${qid}`);
       if (card) {
         card.style.display = (idx === currentQuestionIndex) ? 'block' : 'none';
       }
-    });
+    }
 
-    // Render Jump Pills
+    // Render Jump Pills for active range
+    let activePillEl = null;
     if (quizJumpPills) {
       quizJumpPills.innerHTML = '';
-      currentQuizData.questions.forEach((q, idx) => {
+      for (let idx = startIdx; idx <= endIdx; idx++) {
+        const q = currentQuizData.questions[idx];
+        if (!q) continue;
         const qid = q.id || idx + 1;
         const pill = document.createElement('button');
         const isCurrent = (idx === currentQuestionIndex);
@@ -1779,6 +2513,7 @@ function updateQuizViewDisplay() {
         let baseClasses = 'shrink-0 min-w-7 h-7 px-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center ';
         if (isCurrent) {
           baseClasses += 'ring-2 ring-rose-500 bg-rose-600 text-white shadow-md shadow-rose-600/30 ';
+          activePillEl = pill;
         } else if (answeredLetter) {
           if (answeredLetter === correctLetter) {
             baseClasses += 'bg-emerald-950/80 border border-emerald-500/50 text-emerald-400 ';
@@ -1794,11 +2529,20 @@ function updateQuizViewDisplay() {
         pill.title = `Jump to Question ${idx + 1}`;
         pill.addEventListener('click', () => {
           currentQuestionIndex = idx;
+          saveCurrentQuizProgress();
           updateQuizViewDisplay();
           window.scrollTo({ top: 0, behavior: 'smooth' });
         });
         quizJumpPills.appendChild(pill);
-      });
+      }
+
+      // Smoothly center the active pill inside the horizontal strip without scrolling the whole page
+      if (activePillEl) {
+        quizJumpPills.scrollLeft = Math.max(
+          0,
+          activePillEl.offsetLeft - (quizJumpPills.clientWidth / 2) + (activePillEl.clientWidth / 2)
+        );
+      }
     }
 
     // Update bottom pagination indicator and buttons
@@ -1806,24 +2550,26 @@ function updateQuizViewDisplay() {
       quizSingleIndicator.textContent = `Question ${currentQuestionIndex + 1} of ${total}`;
     }
     if (quizPrevQBtn) {
-      quizPrevQBtn.disabled = (currentQuestionIndex === 0);
+      quizPrevQBtn.disabled = (currentQuestionIndex <= startIdx);
     }
     if (quizNextQBtn) {
-      quizNextQBtn.disabled = (currentQuestionIndex >= total - 1);
+      quizNextQBtn.disabled = (currentQuestionIndex >= endIdx);
     }
 
   } else {
-    // All Questions Mode: Show all cards in scrollable view
+    // All Questions Mode: Show all cards in active range
     if (quizJumpNavContainer) quizJumpNavContainer.classList.add('hidden');
     if (quizSingleNavContainer) quizSingleNavContainer.classList.add('hidden');
 
-    currentQuizData.questions.forEach((q, idx) => {
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const q = currentQuizData.questions[idx];
+      if (!q) continue;
       const qid = q.id || idx + 1;
       const card = document.getElementById(`q-card-${qid}`);
       if (card) {
         card.style.display = 'block';
       }
-    });
+    }
   }
 }
 
@@ -1839,12 +2585,6 @@ function handleAnswerSelect(questionId, selectedLetter) {
   const container = document.getElementById(`options-group-${questionId}`);
   const btns = container.querySelectorAll('.quiz-option-btn');
   const isCorrect = selectedLetter === correctLetter;
-
-  if (isCorrect) {
-    quizScore.correct++;
-  } else {
-    quizScore.wrong++;
-  }
 
   btns.forEach(btn => {
     btn.disabled = true;
@@ -1872,34 +2612,78 @@ function handleAnswerSelect(questionId, selectedLetter) {
   const expBox = document.getElementById(`explanation-${questionId}`);
   if (expBox) expBox.classList.remove('hidden');
 
+  recalculateQuizScoreForRange();
+  saveCurrentQuizProgress();
   updateQuizScoreUI();
   updateQuizViewDisplay();
 
-  if (Object.keys(quizUserAnswers).length === currentQuizData.questions.length) {
+  const { count } = getNormalizedQuizRange();
+  if (count > 0 && quizScore.answeredInRange === count) {
     showQuizResults();
   }
 }
 
 function updateQuizScoreUI() {
-  const total = currentQuizData ? currentQuizData.questions.length : 0;
-  const answered = Object.keys(quizUserAnswers).length;
+  const { start, end, count, isSubRange } = getNormalizedQuizRange();
+  const answered = quizScore.answeredInRange || 0;
 
-  quizQProgress.textContent = `${answered} of ${total} Answered`;
+  if (isSubRange) {
+    quizQProgress.textContent = `${answered} of ${count} (Q${start}–${end})`;
+  } else {
+    quizQProgress.textContent = `${answered} of ${count} Answered`;
+  }
   quizScoreCorrect.textContent = quizScore.correct;
   quizScoreWrong.textContent = quizScore.wrong;
 }
 
-function showQuizResults() {
-  const total = currentQuizData.questions.length;
-  const percent = Math.round((quizScore.correct / total) * 100);
+function showQuizResults(silent = false) {
+  const { start, end, total, count, isSubRange } = getNormalizedQuizRange();
+  if (count <= 0) return;
+  const percent = Math.round((quizScore.correct / count) * 100);
 
-  quizFinalScoreText.innerHTML = `You scored <strong class="text-white text-lg font-bold">${quizScore.correct} out of ${total}</strong> (${percent}%)`;
+  if (isSubRange) {
+    quizFinalScoreText.innerHTML = `Part <strong class="text-amber-300">Q${start}–Q${end}</strong> completed! You scored <strong class="text-white text-lg font-bold">${quizScore.correct} out of ${count}</strong> (${percent}%)`;
+  } else {
+    quizFinalScoreText.innerHTML = `You scored <strong class="text-white text-lg font-bold">${quizScore.correct} out of ${count}</strong> (${percent}%)`;
+  }
+
+  if (finishNextPartBtn && finishNextPartLabel) {
+    if (end < total) {
+      const spanSize = Math.max(1, Math.min(count, total - end));
+      const nextStart = end + 1;
+      const nextEnd = Math.min(total, end + spanSize);
+      finishNextPartLabel.textContent = `Next Part (Q${nextStart}–${nextEnd})`;
+      finishNextPartBtn.classList.remove('hidden');
+    } else {
+      finishNextPartBtn.classList.add('hidden');
+    }
+  }
+
   quizResultsCard.classList.remove('hidden');
-  quizResultsCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  showToast(`Quiz completed: ${percent}%!`, 'success');
+  if (!silent) {
+    quizResultsCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    showToast(isSubRange ? `Part Q${start}–${end} completed: ${percent}%!` : `Quiz completed: ${percent}%!`, 'success');
+    const scoreBadgeText = isSubRange ? `${quizScore.correct}/${count} (Q${start}-${end})` : `${quizScore.correct}/${total}`;
+    autoSaveQuiz(currentQuizData, { score: scoreBadgeText });
+  }
+}
 
-  // Auto-save completion score to local storage & cloud
-  autoSaveQuiz(currentQuizData, { score: `${quizScore.correct}/${total}` });
+function handleStartNextQuizPart() {
+  if (!currentQuizData || !currentQuizData.questions) return;
+  const { end, total, count } = getNormalizedQuizRange();
+  if (end >= total) return;
+  const partLen = Math.max(1, count);
+  const nextStart = end + 1;
+  const nextEnd = Math.min(total, end + partLen);
+  startQuizSession({
+    rangeStart: nextStart,
+    rangeEnd: nextEnd,
+    preserveCurrentAnswers: true,
+    startAtIdx: nextStart - 1,
+    saveProgress: true
+  });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  showToast(`Started Q${nextStart}–Q${nextEnd}!`, 'success');
 }
 
 // ----------------------------------------------------
@@ -1939,25 +2723,25 @@ async function handleDeleteSingleQuestion(questionId) {
     q.id = idx + 1;
   });
   currentQuizData.total_questions = currentQuizData.questions.length;
-  if (currentQuestionIndex >= currentQuizData.questions.length) {
-    currentQuestionIndex = Math.max(0, currentQuizData.questions.length - 1);
+
+  // Adjust active range if end exceeds new total
+  const newTotal = currentQuizData.questions.length;
+  if (newTotal === 0) {
+    quizActiveRange = { start: 1, end: 0 };
+    currentQuestionIndex = 0;
+  } else {
+    if (quizActiveRange.end > newTotal) quizActiveRange.end = newTotal;
+    if (quizActiveRange.start > newTotal) quizActiveRange.start = newTotal;
+    if (quizActiveRange.end < quizActiveRange.start) quizActiveRange.end = quizActiveRange.start;
+    const { startIdx, endIdx } = getNormalizedQuizRange();
+    if (currentQuestionIndex > endIdx) currentQuestionIndex = endIdx;
+    if (currentQuestionIndex < startIdx) currentQuestionIndex = startIdx;
   }
 
-  // 4. Recalculate quiz scores based on current answers
-  quizScore.correct = 0;
-  quizScore.wrong = 0;
-  currentQuizData.questions.forEach((q, idx) => {
-    const qid = q.id || idx + 1;
-    const ans = quizUserAnswers[qid];
-    if (ans) {
-      const corr = (q.correct_answer || '').trim().charAt(0).toUpperCase();
-      if (ans === corr) {
-        quizScore.correct++;
-      } else {
-        quizScore.wrong++;
-      }
-    }
-  });
+  // 4. Recalculate quiz scores & persist updated progress
+  recalculateQuizScoreForRange();
+  saveCurrentQuizProgress();
+  updateActiveQuizRangeBadge();
 
   // 5. Auto-save the updated questions list to both localStorage and MongoDB in background
   autoSaveQuiz(currentQuizData).catch(() => {});
@@ -2049,12 +2833,16 @@ function updateQuestionCardDOM(q) {
 async function toggleAllQuestionsLanguage() {
   if (!currentQuizData || !currentQuizData.questions || currentQuizData.questions.length === 0) return;
 
+  const { startIdx, endIdx } = getNormalizedQuizRange();
+  const activeQuestions = currentQuizData.questions.slice(startIdx, endIdx + 1);
+  if (activeQuestions.length === 0) return;
+
   isGlobalHindi = !isGlobalHindi;
   toggleAllHindiBtn.disabled = true;
 
   if (!isGlobalHindi) {
-    // Switch all back to English immediately
-    for (const q of currentQuizData.questions) {
+    // Switch active range questions back to English immediately
+    for (const q of activeQuestions) {
       q.isHindi = false;
       updateQuestionCardDOM(q);
       const btn = document.querySelector(`.translate-q-btn[data-qid="${q.id}"]`);
@@ -2069,10 +2857,10 @@ async function toggleAllQuestionsLanguage() {
     return;
   }
 
-  // Find questions needing translation
-  const needed = currentQuizData.questions.filter(q => !q.hindi);
+  // Find questions needing translation in active range
+  const needed = activeQuestions.filter(q => !q.hindi);
   if (needed.length === 0) {
-    for (const q of currentQuizData.questions) {
+    for (const q of activeQuestions) {
       q.isHindi = true;
       updateQuestionCardDOM(q);
       const btn = document.querySelector(`.translate-q-btn[data-qid="${q.id}"]`);
@@ -2131,8 +2919,8 @@ async function toggleAllQuestionsLanguage() {
       }
     }
 
-    // Apply isHindi = true across all questions
-    for (const q of currentQuizData.questions) {
+    // Apply isHindi = true across active range questions
+    for (const q of activeQuestions) {
       q.isHindi = true;
       updateQuestionCardDOM(q);
       const btn = document.querySelector(`.translate-q-btn[data-qid="${q.id}"]`);
@@ -2332,6 +3120,13 @@ function renderLibraryQuizzesGrid() {
   quizzes.forEach((quiz) => {
     const isSelected = selectedQuizIds.has(quiz.id);
     const totalQCount = quiz.total_questions || (quiz.questions ? quiz.questions.length : 0);
+    const savedProg = getQuizProgress(quiz);
+    const solvedCount = savedProg && savedProg.answers ? Object.keys(savedProg.answers).length : 0;
+    const hasProgress = !!(savedProg && (solvedCount > 0 || (savedProg.currentQuestionIndex || 0) > 0 || (savedProg.rangeStart && savedProg.rangeStart > 1) || (savedProg.rangeEnd && totalQCount > 0 && savedProg.rangeEnd < totalQCount)));
+    const progressPct = totalQCount > 0 ? Math.min(100, Math.round((solvedCount / totalQCount) * 100)) : 0;
+    const resumeQNum = savedProg && typeof savedProg.currentQuestionIndex === 'number' ? (savedProg.currentQuestionIndex + 1) : 1;
+    const hasCustomRange = !!(savedProg && savedProg.rangeStart && savedProg.rangeEnd && totalQCount > 0 && (savedProg.rangeStart > 1 || savedProg.rangeEnd < totalQCount));
+
     const card = document.createElement('div');
     card.id = `lib-card-${quiz.id}`;
     card.className = `p-4 sm:p-5 rounded-3xl bg-surface-900 border ${
@@ -2371,13 +3166,35 @@ function renderLibraryQuizzesGrid() {
             <i class="fa-solid fa-trophy text-[9px]"></i> Score: ${quiz.score}
           </div>
         ` : ''}
+
+        ${hasProgress ? `
+          <div class="mt-2.5 bg-surface-950/80 border border-surface-800 rounded-xl p-2 space-y-1">
+            <div class="flex items-center justify-between text-[10px]">
+              <span class="text-amber-300 font-bold flex items-center gap-1">
+                <i class="fa-solid fa-clock-rotate-left text-[9px]"></i>
+                ${solvedCount}/${totalQCount} Done${hasCustomRange ? ` • Part Q${savedProg.rangeStart}–${savedProg.rangeEnd}` : ''}
+              </span>
+              <span class="font-mono text-slate-400">Q${resumeQNum}</span>
+            </div>
+            <div class="w-full h-1.5 bg-surface-850 rounded-full overflow-hidden">
+              <div class="h-full bg-gradient-to-r from-amber-500 to-emerald-500 rounded-full" style="width: ${progressPct}%"></div>
+            </div>
+          </div>
+        ` : ''}
       </div>
 
-      <div class="flex items-center justify-between pt-3 border-t border-surface-800">
-        <button class="px-3.5 py-1.5 bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 hover:text-white border border-rose-500/30 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 play-saved-btn shadow-sm" data-id="${quiz.id}">
-          <i class="fa-solid fa-play text-[8px] text-rose-400"></i>
-          <span>Start</span>
-        </button>
+      <div class="flex items-center justify-between pt-3 border-t border-surface-800 gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <button class="px-3 py-1.5 ${hasProgress ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40' : 'bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 border-rose-500/30'} hover:text-white border rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 play-saved-btn shadow-sm" data-id="${quiz.id}">
+            <i class="fa-solid ${hasProgress ? 'fa-forward-step text-amber-400' : 'fa-play text-rose-400'} text-[9px]"></i>
+            <span>${hasProgress ? 'Resume' : 'Start'}</span>
+          </button>
+
+          <button class="px-2.5 py-1.5 bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-amber-300 border border-surface-700 hover:border-amber-500/40 rounded-xl text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 pick-parts-saved-btn" data-id="${quiz.id}" title="Select Part or Start Question Number">
+            <i class="fa-solid fa-sliders text-[9px] text-amber-400"></i>
+            <span>Parts</span>
+          </button>
+        </div>
 
         <!-- 3-Dot Kebab Menu Container -->
         <div class="relative dropdown-container">
@@ -2447,6 +3264,13 @@ function renderLibraryQuizzesGrid() {
   // Attach actions
   document.querySelectorAll('.play-saved-btn').forEach(btn => {
     btn.addEventListener('click', () => loadSavedQuiz(btn.dataset.id));
+  });
+
+  document.querySelectorAll('.pick-parts-saved-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPartsModalForSavedQuiz(btn.dataset.id);
+    });
   });
 
   document.querySelectorAll('.push-single-mongo-btn').forEach(btn => {
@@ -3105,7 +3929,7 @@ function promptDeletePassword(itemDescription) {
     if (deleteTargetLabel) deleteTargetLabel.textContent = itemDescription || 'Selected Item';
     if (deletePasswordInput) {
       deletePasswordInput.value = '';
-      deletePasswordInput.type = 'password';
+      deletePasswordInput.style.webkitTextSecurity = 'disc';
       if (deletePwdEyeIcon) deletePwdEyeIcon.className = 'fa-solid fa-eye';
     }
     if (deletePasswordError) deletePasswordError.classList.add('hidden');
@@ -3223,10 +4047,10 @@ function updateSavedQuizBadge() {
   if (savedQuizBadge) savedQuizBadge.textContent = count;
 }
 
-async function loadSavedQuiz(quizId) {
+async function hydrateSavedQuiz(quizId) {
   const quizzes = getSavedQuizzes();
-  let quiz = quizzes.find(q => q.id === quizId);
-  if (!quiz) return;
+  const quiz = quizzes.find(q => q.id === quizId);
+  if (!quiz) return null;
 
   // 1. Try to load full questions from IndexedDB
   if (!quiz.questions || quiz.questions.length === 0) {
@@ -3257,8 +4081,16 @@ async function loadSavedQuiz(quizId) {
 
   if (!quiz.questions || quiz.questions.length === 0) {
     showToast('Quiz questions could not be loaded. Please sync from MongoDB or re-import.', 'error');
-    return;
+    return null;
   }
+
+  quiz.storageId = quiz.id;
+  return quiz;
+}
+
+async function loadSavedQuiz(quizId, rangeOptions = null) {
+  const quiz = await hydrateSavedQuiz(quizId);
+  if (!quiz) return;
 
   currentQuizData = quiz;
   currentQuizData.storageId = quiz.id;
@@ -3269,11 +4101,337 @@ async function loadSavedQuiz(quizId) {
     initOrUpdatePlayer(quiz.video_id);
   }
 
-  // Switch to Quiz Arena Page and launch immediately!
+  // Switch to Quiz Arena Page and launch (resuming saved progress unless rangeOptions overrides)
   switchPage('quiz');
-  resetCurrentQuiz();
+  const sessionInfo = startQuizSession(rangeOptions || { restoreProgress: true });
   updatePushActiveQuizButtonState();
-  showToast(`Loaded "${quiz.title}"! Ready to practice.`, 'success');
+
+  if (rangeOptions && rangeOptions.rangeStart != null) {
+    showToast(`Started "${quiz.title}" from Q${rangeOptions.rangeStart} to Q${rangeOptions.rangeEnd}!`, 'success');
+  } else if (sessionInfo && sessionInfo.resumed) {
+    showToast(`Resumed "${quiz.title}" at Q${sessionInfo.currentQNum} (${sessionInfo.answeredTotal}/${quiz.questions.length} solved)!`, 'success');
+  } else {
+    showToast(`Loaded "${quiz.title}"! Ready to practice.`, 'success');
+  }
+}
+
+async function openPartsModalForSavedQuiz(quizId) {
+  const quiz = await hydrateSavedQuiz(quizId);
+  if (!quiz) return;
+  openQuizRangeModal(quiz);
+}
+
+// ----------------------------------------------------
+// QUIZ PARTS & START QUESTION RANGE MODAL ENGINE
+// ----------------------------------------------------
+
+function openQuizRangeModal(quiz) {
+  if (!quizRangeModal || !quiz || !quiz.questions || quiz.questions.length === 0) return;
+  rangeModalTargetQuiz = quiz;
+
+  const total = quiz.questions.length;
+  const saved = getQuizProgress(quiz);
+  const answersMap = (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz))
+    ? quizUserAnswers
+    : (saved && saved.answers ? saved.answers : {});
+  const solvedCount = Object.keys(answersMap).length;
+
+  // Pick a sensible default chunk size if user hasn't picked one for this quiz
+  if (saved && saved.partSize) {
+    rangeModalChunkSize = saved.partSize;
+  } else if (total <= 30) {
+    rangeModalChunkSize = 10;
+  } else if (total <= 80) {
+    rangeModalChunkSize = 25;
+  } else {
+    rangeModalChunkSize = 50;
+  }
+
+  if (rangeModalQuizTitle) rangeModalQuizTitle.textContent = quiz.title || 'Quiz Parts & Range';
+  if (rangeModalQuizSubtitle) {
+    rangeModalQuizSubtitle.textContent = `${total} Total Questions • ${solvedCount} Solved`;
+  }
+
+  // Default Start/End inputs: current active range if viewing this quiz, else saved range, else 1..total
+  let initStart = 1;
+  let initEnd = total;
+  if (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz)) {
+    const active = getNormalizedQuizRange();
+    initStart = active.start;
+    initEnd = active.end;
+  } else if (saved && saved.rangeStart && saved.rangeEnd) {
+    initStart = Math.max(1, Math.min(total, saved.rangeStart));
+    initEnd = Math.max(initStart, Math.min(total, saved.rangeEnd));
+  }
+
+  if (rangeStartQInput) {
+    rangeStartQInput.min = 1;
+    rangeStartQInput.max = total;
+    rangeStartQInput.value = initStart;
+  }
+  if (rangeEndQInput) {
+    rangeEndQInput.min = 1;
+    rangeEndQInput.max = total;
+    rangeEndQInput.value = initEnd;
+  }
+  if (rangeKeepAnswersCb) {
+    rangeKeepAnswersCb.checked = true;
+  }
+
+  // Show "From Unsolved" preset button if there is an unsolved question after Q1
+  const firstUnsolvedIdx = findSmartResumeIndex(quiz, answersMap, 0, total - 1, null);
+  const hasUnsolvedAfterStart = solvedCount > 0 && solvedCount < total;
+  if (rangePresetUnsolvedBtn) {
+    if (hasUnsolvedAfterStart) {
+      rangePresetUnsolvedBtn.textContent = `From Unsolved (Q${firstUnsolvedIdx + 1}→${total})`;
+      rangePresetUnsolvedBtn.dataset.startQ = firstUnsolvedIdx + 1;
+      rangePresetUnsolvedBtn.classList.remove('hidden');
+    } else {
+      rangePresetUnsolvedBtn.classList.add('hidden');
+    }
+  }
+
+  updateRangeChunkSizeButtonsUI();
+  updateRangeSelectionSummary();
+  renderQuizRangePartsGrid(answersMap);
+
+  quizRangeModal.classList.remove('hidden');
+  quizRangeModal.classList.add('flex');
+}
+
+function closeQuizRangeModal() {
+  if (quizRangeModal) {
+    quizRangeModal.classList.add('hidden');
+    quizRangeModal.classList.remove('flex');
+  }
+  rangeModalTargetQuiz = null;
+}
+
+function getValidatedModalRange() {
+  const total = rangeModalTargetQuiz?.questions?.length || 1;
+  let s = parseInt(rangeStartQInput?.value, 10);
+  let e = parseInt(rangeEndQInput?.value, 10);
+  if (isNaN(s) || s < 1) s = 1;
+  if (s > total) s = total;
+  if (isNaN(e) || e < s) e = total;
+  if (e > total) e = total;
+  return { start: s, end: e, total, count: e - s + 1 };
+}
+
+function updateRangeSelectionSummary() {
+  if (!rangeModalTargetQuiz) return;
+  const { start, end, count } = getValidatedModalRange();
+  if (rangeSelectionSummary) {
+    rangeSelectionSummary.textContent = `Q${start} to Q${end} (${count} ${count === 1 ? 'Question' : 'Questions'})`;
+  }
+  if (applyQuizRangeLabel) {
+    applyQuizRangeLabel.textContent = `Start Q${start}–Q${end} (${count} Qs)`;
+  }
+}
+
+function updateRangeChunkSizeButtonsUI() {
+  document.querySelectorAll('.range-chunk-size-btn').forEach(btn => {
+    const size = parseInt(btn.dataset.size, 10);
+    if (size === rangeModalChunkSize) {
+      btn.className = 'range-chunk-size-btn px-2 py-1 rounded-lg bg-rose-600 text-white cursor-pointer';
+    } else {
+      btn.className = 'range-chunk-size-btn px-2 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer';
+    }
+  });
+}
+
+function renderQuizRangePartsGrid(answersMapOverride = null) {
+  if (!rangePartsGrid || !rangeModalTargetQuiz || !rangeModalTargetQuiz.questions) return;
+  const quiz = rangeModalTargetQuiz;
+  const total = quiz.questions.length;
+  const saved = getQuizProgress(quiz);
+  const answersMap = answersMapOverride || (
+    (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz))
+      ? quizUserAnswers
+      : (saved && saved.answers ? saved.answers : {})
+  );
+
+  const chunkSize = Math.max(1, rangeModalChunkSize || 50);
+  const totalParts = Math.ceil(total / chunkSize);
+  const { start: selStart, end: selEnd } = getValidatedModalRange();
+
+  rangePartsGrid.innerHTML = '';
+
+  for (let p = 0; p < totalParts; p++) {
+    const partStart = p * chunkSize + 1;
+    const partEnd = Math.min(total, (p + 1) * chunkSize);
+    const partTotal = partEnd - partStart + 1;
+
+    let partSolved = 0;
+    for (let idx = partStart - 1; idx < partEnd; idx++) {
+      const q = quiz.questions[idx];
+      const qid = q ? (q.id || idx + 1) : (idx + 1);
+      if (answersMap[qid]) partSolved++;
+    }
+    const pct = Math.round((partSolved / partTotal) * 100);
+    const isComplete = partSolved === partTotal;
+    const isCurrentSelection = (selStart === partStart && selEnd === partEnd);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `text-left p-2.5 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
+      isCurrentSelection
+        ? 'bg-amber-500/15 border-amber-400 ring-1 ring-amber-400/50'
+        : isComplete
+          ? 'bg-emerald-950/30 border-emerald-500/35 hover:border-emerald-400'
+          : 'bg-surface-950/80 border-surface-800 hover:border-rose-500/50 hover:bg-surface-850'
+    }`;
+
+    btn.innerHTML = `
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[11px] font-extrabold ${isCurrentSelection ? 'text-amber-300' : isComplete ? 'text-emerald-300' : 'text-white'}">
+          Part ${p + 1}
+        </span>
+        <span class="text-[10px] font-mono ${isComplete ? 'text-emerald-400' : 'text-slate-400'}">
+          ${partSolved}/${partTotal}
+        </span>
+      </div>
+      <div class="text-[11px] font-mono font-bold text-slate-300">
+        Q${partStart} – Q${partEnd}
+      </div>
+      <div class="w-full h-1 bg-surface-800 rounded-full overflow-hidden">
+        <div class="h-full ${isComplete ? 'bg-emerald-500' : 'bg-rose-500'} rounded-full" style="width: ${pct}%"></div>
+      </div>
+    `;
+
+    btn.addEventListener('click', () => {
+      applySelectedQuizRange(partStart, partEnd);
+    });
+
+    rangePartsGrid.appendChild(btn);
+  }
+}
+
+function applySelectedQuizRange(startQ, endQ) {
+  if (!rangeModalTargetQuiz) return;
+  const quiz = rangeModalTargetQuiz;
+  const total = quiz.questions.length;
+  const s = Math.max(1, Math.min(total, parseInt(startQ, 10) || 1));
+  const e = Math.max(s, Math.min(total, parseInt(endQ, 10) || total));
+  const keepAnswers = rangeKeepAnswersCb ? rangeKeepAnswersCb.checked : true;
+
+  const isSameActiveQuiz = !!(currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz));
+  const saved = getQuizProgress(quiz);
+  const existingAnswers = {
+    ...(saved && saved.answers ? saved.answers : {}),
+    ...(isSameActiveQuiz ? quizUserAnswers : {})
+  };
+
+  // Ensure quiz is active in Quiz Arena
+  currentQuizData = quiz;
+  currentQuizData.storageId = quiz.id || quiz.storageId;
+  activeQuizBadge.classList.remove('hidden');
+  if (quiz.video_id) {
+    currentVideoId = quiz.video_id;
+    initOrUpdatePlayer(quiz.video_id);
+  }
+
+  // Land on first unanswered question inside the chosen range (or start of range if all answered / fresh)
+  const startIdx = s - 1;
+  const endIdx = e - 1;
+  const resumeIdx = keepAnswers
+    ? findSmartResumeIndex(quiz, existingAnswers, startIdx, endIdx, startIdx)
+    : startIdx;
+
+  closeQuizRangeModal();
+  switchPage('quiz');
+
+  quizUserAnswers = existingAnswers;
+  startQuizSession({
+    rangeStart: s,
+    rangeEnd: e,
+    preserveCurrentAnswers: true,
+    clearRangeAnswers: !keepAnswers,
+    startAtIdx: resumeIdx,
+    saveProgress: true
+  });
+  updatePushActiveQuizButtonState();
+  renderLibraryQuizzesGrid();
+
+  showToast(`Ready: Q${s}–Q${e} (${e - s + 1} Questions)! Starting at Q${resumeIdx + 1}.`, 'success');
+}
+
+// Wire up Quiz Range Modal listeners
+if (closeQuizRangeModalBtn) closeQuizRangeModalBtn.addEventListener('click', closeQuizRangeModal);
+if (cancelQuizRangeBtn) cancelQuizRangeBtn.addEventListener('click', closeQuizRangeModal);
+if (quizRangeModal) {
+  quizRangeModal.addEventListener('click', (e) => {
+    if (e.target === quizRangeModal) closeQuizRangeModal();
+  });
+}
+if (rangeStartQInput) {
+  rangeStartQInput.addEventListener('input', () => {
+    updateRangeSelectionSummary();
+    renderQuizRangePartsGrid();
+  });
+}
+if (rangeEndQInput) {
+  rangeEndQInput.addEventListener('input', () => {
+    updateRangeSelectionSummary();
+    renderQuizRangePartsGrid();
+  });
+}
+if (rangePresetFullBtn) {
+  rangePresetFullBtn.addEventListener('click', () => {
+    if (!rangeModalTargetQuiz) return;
+    const total = rangeModalTargetQuiz.questions.length;
+    if (rangeStartQInput) rangeStartQInput.value = 1;
+    if (rangeEndQInput) rangeEndQInput.value = total;
+    updateRangeSelectionSummary();
+    renderQuizRangePartsGrid();
+  });
+}
+if (rangePresetUnsolvedBtn) {
+  rangePresetUnsolvedBtn.addEventListener('click', () => {
+    if (!rangeModalTargetQuiz) return;
+    const total = rangeModalTargetQuiz.questions.length;
+    const startQ = parseInt(rangePresetUnsolvedBtn.dataset.startQ, 10) || 1;
+    if (rangeStartQInput) rangeStartQInput.value = startQ;
+    if (rangeEndQInput) rangeEndQInput.value = total;
+    updateRangeSelectionSummary();
+    renderQuizRangePartsGrid();
+  });
+}
+document.querySelectorAll('.range-chunk-size-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    rangeModalChunkSize = parseInt(btn.dataset.size, 10) || 50;
+    updateRangeChunkSizeButtonsUI();
+    renderQuizRangePartsGrid();
+  });
+});
+if (applyQuizRangeBtn) {
+  applyQuizRangeBtn.addEventListener('click', () => {
+    const { start, end } = getValidatedModalRange();
+    applySelectedQuizRange(start, end);
+  });
+}
+if (rangeClearProgressBtn) {
+  rangeClearProgressBtn.addEventListener('click', () => {
+    if (!rangeModalTargetQuiz) return;
+    const targetQuiz = rangeModalTargetQuiz;
+    clearQuizProgress(targetQuiz);
+    if (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(targetQuiz)) {
+      quizUserAnswers = {};
+      quizActiveRange = { start: 1, end: targetQuiz.questions.length };
+      currentQuestionIndex = 0;
+      startQuizSession({ rangeStart: 1, rangeEnd: targetQuiz.questions.length, keepAnswers: false, startAtIdx: 0, saveProgress: false });
+    }
+    if (rangeStartQInput) rangeStartQInput.value = 1;
+    if (rangeEndQInput) rangeEndQInput.value = targetQuiz.questions.length;
+    if (rangeModalQuizSubtitle) {
+      rangeModalQuizSubtitle.textContent = `${targetQuiz.questions.length} Total Questions • 0 Solved`;
+    }
+    if (rangePresetUnsolvedBtn) rangePresetUnsolvedBtn.classList.add('hidden');
+    updateRangeSelectionSummary();
+    renderQuizRangePartsGrid({});
+    renderLibraryQuizzesGrid();
+    showToast('Saved progress cleared for this quiz!', 'info');
+  });
 }
 
 async function deleteSavedQuiz(quizId) {
@@ -3295,6 +4453,7 @@ async function deleteSavedQuiz(quizId) {
   let remaining = quizzes.filter(q => q.id !== quizId);
   saveSavedQuizzesLocally(remaining);
   QuizStorageDB.deleteQuiz(quizId);
+  clearQuizProgress(targetQuiz || { id: quizId });
   selectedQuizIds.delete(quizId);
   updateMultiSelectUI();
   updateSavedQuizBadge();
@@ -3335,7 +4494,7 @@ function handleImportQuizFile(e) {
       currentQuizData = imported;
       activeQuizBadge.classList.remove('hidden');
       switchPage('quiz');
-      resetCurrentQuiz();
+      startQuizSession({ restoreProgress: true });
       await autoSaveQuiz(imported, { section: imported.section });
       showToast(`🎉 Imported ${imported.questions.length} questions & Auto-Saved!`, 'success');
     } catch (err) {
@@ -3589,9 +4748,9 @@ async function handleExecuteImportCode() {
     activeQuizBadge.classList.remove('hidden');
     closeImportCodeModal();
 
-    switchPage('quiz');
-    resetCurrentQuiz();
     await autoSaveQuiz(currentQuizData, { section: chosenFolder });
+    switchPage('quiz');
+    startQuizSession({ restoreProgress: true });
 
     if (currentUser) {
       showToast(`🎉 Imported "${quizData.title}" into Cloud ID (${currentUser.username}) & Library!`, 'success');
@@ -3815,7 +4974,7 @@ function renderMongoCatalogItems(searchFilter = '') {
         updateCloudCount();
 
         switchPage('quiz');
-        resetCurrentQuiz();
+        startQuizSession({ restoreProgress: true });
         updatePushActiveQuizButtonState();
         showToast(`🎉 Opened "${quiz.title}" in Quiz Arena!`, 'success');
       } catch (err) {
@@ -4529,7 +5688,13 @@ async function startCustomTest(selectedIds, targetCount, shuffle = true) {
 
   closeCustomTestModal();
   switchPage('quiz');
-  resetCurrentQuiz();
+  startQuizSession({
+    rangeStart: 1,
+    rangeEnd: customTestObj.questions.length,
+    keepAnswers: false,
+    startAtIdx: 0,
+    saveProgress: false
+  });
   updatePushActiveQuizButtonState();
 
   showToast(`Test Ready! ${selectedQuestions.length} Questions (${selectedQuizzes.length} sets combined). Shuru kijiye!`, 'success');

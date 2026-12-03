@@ -649,6 +649,61 @@ class QuizRequest(BaseModel):
     title: Optional[str] = "Video Quiz"
     num_questions: int = 10
     difficulty: str = "all"
+    start_time: Optional[float] = None
+    end_time: Optional[float] = None
+
+def parse_timestamp_to_seconds(ts_str: str) -> Optional[float]:
+    """Parse MM:SS or HH:MM:SS timestamp string into total seconds."""
+    if not ts_str:
+        return None
+    parts = ts_str.strip().split(":")
+    try:
+        if len(parts) == 2:
+            m, s = int(parts[0]), float(parts[1])
+            return m * 60 + s
+        elif len(parts) == 3:
+            h, m, s = int(parts[0]), int(parts[1]), float(parts[2])
+            return h * 3600 + m * 60 + s
+    except ValueError:
+        return None
+    return None
+
+def filter_timestamped_text_by_range(
+    text: str,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None
+) -> str:
+    """Filter [MM:SS] / [HH:MM:SS] timestamped transcript lines to [start_time, end_time]."""
+    if start_time is None and end_time is None:
+        return text
+
+    start_sec = max(0.0, float(start_time)) if start_time is not None else 0.0
+    end_sec = float(end_time) if end_time is not None else float("inf")
+
+    if end_sec <= start_sec:
+        raise HTTPException(status_code=400, detail="End time must be greater than Start time.")
+
+    ts_pattern = re.compile(r"^\[(\d{1,2}:\d{2}(?::\d{2})?)\]")
+    filtered_lines = []
+    last_matched = False
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        m = ts_pattern.match(stripped)
+        if m:
+            sec = parse_timestamp_to_seconds(m.group(1))
+            if sec is not None and start_sec <= sec <= end_sec:
+                filtered_lines.append(stripped)
+                last_matched = True
+            else:
+                last_matched = False
+        elif last_matched:
+            # Keep continuation lines belonging to a matched timestamp
+            filtered_lines.append(stripped)
+
+    return "\n".join(filtered_lines)
 
 class TranslateRequest(BaseModel):
     text: Optional[str] = None
@@ -784,6 +839,80 @@ def health_check():
 def get_video_info(url: str = Query(..., description="YouTube URL or Video ID")):
     return get_video_info_data(url)
 
+def extract_chapters_from_description(description: str) -> List[Dict[str, Any]]:
+    """Parse timestamped chapters from a YouTube video description."""
+    if not description:
+        return []
+    ts_re = re.compile(r"(?:^|[\s\(\[\-\|])(\d{1,2}:\d{2}(?::\d{2})?)(?=[\s\)\]\-\:\|]|$)")
+    chapters = []
+    seen_times = set()
+
+    for raw_line in description.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = ts_re.search(line)
+        if not m:
+            continue
+        ts_str = m.group(1)
+        sec = parse_timestamp_to_seconds(ts_str)
+        if sec is None or sec in seen_times:
+            continue
+
+        # Build clean chapter title by removing the timestamp and surrounding brackets/separators
+        title = (line[:m.start(1)] + " " + line[m.end(1):]).strip()
+        title = re.sub(r"[\(\[\]\)]+", " ", title)
+        title = re.sub(r"^[\s\-\–\—\:\|\.\•\►\▶]+|[\s\-\–\—\:\|\.\•]+$", "", title).strip()
+        title = re.sub(r"\s{2,}", " ", title)
+        if not title:
+            title = f"Section at {ts_str}"
+
+        seen_times.add(sec)
+        chapters.append({
+            "title": title[:90],
+            "start_time": int(sec),
+            "formatted_start": format_timestamp(sec),
+        })
+
+    if len(chapters) < 2:
+        return []
+
+    chapters.sort(key=lambda c: c["start_time"])
+    for idx in range(len(chapters)):
+        if idx + 1 < len(chapters):
+            chapters[idx]["end_time"] = chapters[idx + 1]["start_time"]
+            chapters[idx]["formatted_end"] = chapters[idx + 1]["formatted_start"]
+        else:
+            chapters[idx]["end_time"] = None
+            chapters[idx]["formatted_end"] = None
+    return chapters
+
+@app.get("/api/chapters")
+@app.get("/chapters")
+def get_video_chapters(url: str = Query(..., description="YouTube URL or Video ID")):
+    video_id = extract_video_id(url)
+    if not video_id:
+        return {"video_id": "", "chapters": []}
+    try:
+        resp = requests.get(
+            f"https://www.youtube.com/watch?v={video_id}",
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+            timeout=6,
+        )
+        if resp.status_code != 200:
+            return {"video_id": video_id, "chapters": []}
+        m = re.search(r'"shortDescription":"((?:\\.|[^"\\])*)"', resp.text)
+        if not m:
+            return {"video_id": video_id, "chapters": []}
+        desc = json.loads('"' + m.group(1) + '"')
+        chapters = extract_chapters_from_description(desc)
+        return {"video_id": video_id, "chapters": chapters}
+    except Exception:
+        return {"video_id": video_id, "chapters": []}
+
 @app.get("/api/transcript")
 @app.get("/transcript")
 def get_transcript(
@@ -804,7 +933,15 @@ def create_quiz(req: QuizRequest):
         t_data = get_transcript_data(vid_url)
         text = t_data["timestamped_text"]
         title = t_data.get("title", title)
-    
+
+    if req.start_time is not None or req.end_time is not None:
+        text = filter_timestamped_text_by_range(text, req.start_time, req.end_time)
+        if not text.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="No transcript content found in the selected time range. Please choose a wider time section."
+            )
+
     try:
         quiz = generate_mcq_quiz(
             transcript_text=text,
