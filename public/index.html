@@ -725,25 +725,25 @@
           
           <!-- Compact Single-Line Sticky Header Control Bar with Collapsible Options Drawer -->
           <div class="bg-surface-900 border border-surface-800 rounded-2xl p-2.5 sm:p-3 shadow-xl backdrop-blur-xl">
-            <!-- Line 1: Main Slim Single Line -->
-            <div class="flex items-center justify-between gap-2">
+            <!-- Line 1: Main Slim Header (wraps cleanly on narrow screens, never overlaps) -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <!-- Left: Title, Section & Live Stats -->
-              <div class="flex items-center gap-2 min-w-0">
+              <div class="flex items-center gap-2 min-w-0 flex-1">
                 <h3 id="active-quiz-title" class="font-extrabold text-white text-xs sm:text-sm truncate cursor-pointer hover:text-rose-400 transition-colors" title="Click to rename quiz">Video Quiz</h3>
                 <span id="active-quiz-section-badge" class="hidden sm:inline-block text-[10px] bg-surface-800 text-slate-300 border border-surface-700 px-2 py-0.5 rounded-full font-bold shrink-0">General</span>
                 <span class="text-slate-600 text-xs hidden sm:inline">•</span>
-                <div class="flex items-center gap-1.5 text-[11px] text-slate-400 shrink-0">
-                  <span id="quiz-q-progress">0 of 0</span>
-                  <span class="text-emerald-400 font-bold ml-1"><i class="fa-solid fa-check text-[10px] mr-0.5"></i><span id="quiz-score-correct">0</span></span>
+                <div class="flex items-center gap-1.5 text-[11px] text-slate-400 shrink-0 whitespace-nowrap">
+                  <span id="quiz-q-progress">0/0</span>
+                  <span class="text-emerald-400 font-bold"><i class="fa-solid fa-check text-[10px] mr-0.5"></i><span id="quiz-score-correct">0</span></span>
                   <span class="text-rose-400 font-bold"><i class="fa-solid fa-xmark text-[10px] mr-0.5"></i><span id="quiz-score-wrong">0</span></span>
                 </div>
               </div>
 
               <!-- Right: Range/Parts + Focus Mode + Options Arrow Toggle -->
-              <div class="flex items-center gap-1.5 shrink-0">
+              <div class="flex items-center gap-1.5 shrink-0 ml-auto">
                 <!-- Parts / Question Range Button -->
-                <button id="open-quiz-range-btn" class="px-2.5 py-1 bg-surface-800 hover:bg-surface-750 text-amber-300 hover:text-amber-200 border border-amber-500/35 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm" title="Select Quiz Part or Start Question Number">
-                  <i class="fa-solid fa-sliders text-[10px] text-amber-400"></i>
+                <button id="open-quiz-range-btn" class="px-2 py-1 bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-white border border-surface-700 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-sm" title="Select Quiz Part or Range">
+                  <i class="fa-solid fa-sliders text-[10px] text-rose-400"></i>
                   <span id="active-quiz-range-label">Parts</span>
                 </button>
 
@@ -1652,6 +1652,7 @@
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-bold text-slate-200">Parts</span>
             <div class="flex items-center gap-1 bg-surface-950 border border-surface-800 rounded-xl p-0.5 text-[11px] font-bold">
+              <button type="button" class="range-chunk-size-btn px-2.5 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer" data-size="10">10</button>
               <button type="button" class="range-chunk-size-btn px-2.5 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer" data-size="25">25</button>
               <button type="button" class="range-chunk-size-btn px-2.5 py-1 rounded-lg bg-rose-600 text-white cursor-pointer" data-size="50">50</button>
               <button type="button" class="range-chunk-size-btn px-2.5 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer" data-size="100">100</button>
@@ -1685,6 +1686,6 @@
   </div>
 
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script src="/static/app.js?v=6.6.1"></script>
+  <script src="/static/app.js?v=6.6.2"></script>
 </body>
 </html>

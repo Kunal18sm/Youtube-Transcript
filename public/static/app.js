@@ -2141,11 +2141,11 @@ function updateActiveQuizRangeBadge() {
     return;
   }
   if (isSubRange) {
-    activeQuizRangeLabel.textContent = `Q${start}–${end} / ${total}`;
-    openQuizRangeBtn.className = 'px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/50 rounded-lg text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm';
+    activeQuizRangeLabel.textContent = `Q${start}–${end}`;
+    openQuizRangeBtn.className = 'px-2 py-1 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-sm';
   } else {
-    activeQuizRangeLabel.textContent = `Parts (${total})`;
-    openQuizRangeBtn.className = 'px-2.5 py-1 bg-surface-800 hover:bg-surface-750 text-amber-300 hover:text-amber-200 border border-amber-500/35 rounded-lg text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-all shadow-sm';
+    activeQuizRangeLabel.textContent = 'Parts';
+    openQuizRangeBtn.className = 'px-2 py-1 bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-white border border-surface-700 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-sm';
   }
 }
 
@@ -2620,14 +2620,10 @@ function handleAnswerSelect(questionId, selectedLetter) {
 }
 
 function updateQuizScoreUI() {
-  const { start, end, count, isSubRange } = getNormalizedQuizRange();
+  const { count } = getNormalizedQuizRange();
   const answered = quizScore.answeredInRange || 0;
 
-  if (isSubRange) {
-    quizQProgress.textContent = `${answered} of ${count} (Q${start}–${end})`;
-  } else {
-    quizQProgress.textContent = `${answered} of ${count} Answered`;
-  }
+  quizQProgress.textContent = `${answered}/${count}`;
   quizScoreCorrect.textContent = quizScore.correct;
   quizScoreWrong.textContent = quizScore.wrong;
 }
@@ -4132,10 +4128,12 @@ function openQuizRangeModal(quiz) {
     : (saved && saved.answers ? saved.answers : {});
   const solvedCount = Object.keys(answersMap).length;
 
-  // Pick a clean default chunk size (25, 50, or 100)
-  if (saved && saved.partSize && [25, 50, 100].includes(saved.partSize)) {
+  // Pick a clean default chunk size (10, 25, 50, or 100)
+  if (saved && saved.partSize && [10, 25, 50, 100].includes(saved.partSize)) {
     rangeModalChunkSize = saved.partSize;
-  } else if (total <= 60) {
+  } else if (total <= 30) {
+    rangeModalChunkSize = 10;
+  } else if (total <= 80) {
     rangeModalChunkSize = 25;
   } else {
     rangeModalChunkSize = 50;
