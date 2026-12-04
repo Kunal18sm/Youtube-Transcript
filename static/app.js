@@ -3250,12 +3250,6 @@ function renderLibraryQuizzesGrid() {
         <h4 class="font-bold text-white text-sm line-clamp-2 leading-relaxed" id="lib-title-${quiz.id}">
           ${escapeHtml(quiz.title)}
         </h4>
-
-        ${quiz.score ? `
-          <div class="mt-2.5 inline-flex items-center gap-1.5 text-xs bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-0.5 rounded-xl font-bold text-[10px]">
-            <i class="fa-solid fa-trophy text-[9px]"></i> Score: ${quiz.score}
-          </div>
-        ` : ''}
       </div>
 
       <div class="flex items-center justify-between pt-3 border-t border-surface-800 gap-2">
@@ -3271,8 +3265,16 @@ function renderLibraryQuizzesGrid() {
           </button>
         </div>
 
-        <!-- 3-Dot Kebab Menu Container -->
-        <div class="relative dropdown-container">
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${quiz.score ? `
+            <span class="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-1 rounded-xl font-bold text-[10px] font-mono whitespace-nowrap" title="Score">
+              <i class="fa-solid fa-trophy text-[9px]"></i>
+              <span>${escapeHtml(String(quiz.score))}</span>
+            </span>
+          ` : ''}
+
+          <!-- 3-Dot Kebab Menu Container -->
+          <div class="relative dropdown-container">
           <button class="w-8 h-8 rounded-xl bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-white border border-surface-700 flex items-center justify-center transition-all cursor-pointer card-menu-btn" data-id="${quiz.id}" title="Quiz Options">
             <i class="fa-solid fa-ellipsis-vertical text-xs"></i>
           </button>
@@ -3315,6 +3317,7 @@ function renderLibraryQuizzesGrid() {
               <i class="fa-solid fa-trash-can text-red-400 text-xs"></i>
               <span>Delete Quiz</span>
             </button>
+          </div>
           </div>
         </div>
       </div>
