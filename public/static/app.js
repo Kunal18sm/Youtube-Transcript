@@ -212,16 +212,18 @@ const quizRangeModal = document.getElementById('quiz-range-modal');
 const closeQuizRangeModalBtn = document.getElementById('close-quiz-range-modal-btn');
 const rangeModalQuizTitle = document.getElementById('range-modal-quiz-title');
 const rangeModalQuizSubtitle = document.getElementById('range-modal-quiz-subtitle');
-const rangePresetUnsolvedBtn = document.getElementById('range-preset-unsolved-btn');
 const rangeStartQInput = document.getElementById('range-start-q-input');
 const rangeEndQInput = document.getElementById('range-end-q-input');
 const rangePartsGrid = document.getElementById('range-parts-grid');
-const rangeModalFooter = document.getElementById('range-modal-footer');
-const rangeClearProgressBtn = document.getElementById('range-clear-progress-btn');
 const applyQuizRangeBtn = document.getElementById('apply-quiz-range-btn');
+
+const toggleReorderFoldersBtn = document.getElementById('toggle-reorder-folders-btn');
+const toggleReorderFoldersLabel = document.getElementById('toggle-reorder-folders-label');
 
 let rangeModalTargetQuiz = null;
 let rangeModalChunkSize = 50;
+let isReorderingFolders = false;
+let draggedSectionName = null;
 
 // Auth & Cloud User State (MongoDB) - Safely parsed with zero crash on corrupted data
 let currentUser = null;
@@ -927,7 +929,6 @@ function setupEventListeners() {
       const { startIdx } = getNormalizedQuizRange();
       if (currentQuestionIndex > startIdx) {
         currentQuestionIndex--;
-        saveCurrentQuizProgress();
         updateQuizViewDisplay();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -938,7 +939,6 @@ function setupEventListeners() {
       const { endIdx } = getNormalizedQuizRange();
       if (currentQuizData && currentQuestionIndex < endIdx) {
         currentQuestionIndex++;
-        saveCurrentQuizProgress();
         updateQuizViewDisplay();
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -955,14 +955,20 @@ function setupEventListeners() {
     const { startIdx, endIdx } = getNormalizedQuizRange();
     if (e.key === 'ArrowLeft' && currentQuestionIndex > startIdx) {
       currentQuestionIndex--;
-      saveCurrentQuizProgress();
       updateQuizViewDisplay();
     } else if (e.key === 'ArrowRight' && currentQuestionIndex < endIdx) {
       currentQuestionIndex++;
-      saveCurrentQuizProgress();
       updateQuizViewDisplay();
     }
   });
+
+  if (toggleReorderFoldersBtn) {
+    toggleReorderFoldersBtn.addEventListener('click', () => {
+      isReorderingFolders = !isReorderingFolders;
+      updateReorderFoldersButtonUI();
+      renderLibrarySections();
+    });
+  }
 
   // Global listener to close 3-dot kebab dropdown menus when clicking outside
   document.addEventListener('click', (e) => {
@@ -1994,76 +2000,9 @@ async function handleGenerateQuiz() {
 }
 
 // ----------------------------------------------------
-// QUIZ PROGRESS PERSISTENCE & RANGE / PART ENGINE
+// QUIZ RANGE / PART ENGINE
 // ----------------------------------------------------
-const QUIZ_PROGRESS_STORAGE_KEY = 'yt_quiz_progress_map_v1';
-
-function getQuizProgressKey(quiz) {
-  if (!quiz) return null;
-  const key = quiz.storageId || quiz.id || quiz.code || quiz.share_code;
-  return key ? String(key) : null;
-}
-
-function getAllQuizProgressMap() {
-  try {
-    const raw = localStorage.getItem(QUIZ_PROGRESS_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
-  } catch (_) {
-    return {};
-  }
-}
-
-function saveQuizProgressMap(map) {
-  try {
-    // Keep at most 150 most recently updated quiz progress entries to avoid storage bloat
-    const entries = Object.entries(map);
-    if (entries.length > 150) {
-      entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
-      map = Object.fromEntries(entries.slice(0, 150));
-    }
-    localStorage.setItem(QUIZ_PROGRESS_STORAGE_KEY, JSON.stringify(map));
-  } catch (err) {
-    console.warn('[QuizProgress] Failed to save progress:', err);
-  }
-}
-
-function getQuizProgress(quiz) {
-  const key = getQuizProgressKey(quiz);
-  if (!key) return null;
-  const map = getAllQuizProgressMap();
-  if (map[key]) return map[key];
-  const altCode = quiz.code || quiz.share_code;
-  if (altCode && map[String(altCode)]) return map[String(altCode)];
-  return null;
-}
-
-function saveCurrentQuizProgress() {
-  if (!currentQuizData || !currentQuizData.questions) return;
-  const key = getQuizProgressKey(currentQuizData);
-  if (!key) return;
-  const { start, end } = getNormalizedQuizRange();
-  const map = getAllQuizProgressMap();
-  map[key] = {
-    answers: { ...quizUserAnswers },
-    currentQuestionIndex,
-    rangeStart: start,
-    rangeEnd: end,
-    partSize: rangeModalChunkSize,
-    totalQuestions: currentQuizData.questions.length,
-    updatedAt: Date.now()
-  };
-  saveQuizProgressMap(map);
-}
-
-function clearQuizProgress(quiz) {
-  const key = getQuizProgressKey(quiz);
-  if (!key) return;
-  const map = getAllQuizProgressMap();
-  delete map[key];
-  if (quiz?.code && map[String(quiz.code)]) delete map[String(quiz.code)];
-  saveQuizProgressMap(map);
-}
+try { localStorage.removeItem('yt_quiz_progress_map_v1'); } catch (_) {}
 
 function getNormalizedQuizRange(quiz = currentQuizData, rangeObj = quizActiveRange) {
   const total = quiz && quiz.questions ? quiz.questions.length : 0;
@@ -2107,32 +2046,6 @@ function recalculateQuizScoreForRange() {
   quizScore = { correct, wrong, answeredInRange };
 }
 
-function findSmartResumeIndex(quiz, answersMap, startIdx, endIdx, preferredIdx = null) {
-  if (!quiz || !quiz.questions || endIdx < startIdx) return 0;
-  if (preferredIdx !== null && preferredIdx >= startIdx && preferredIdx <= endIdx) {
-    const prefQ = quiz.questions[preferredIdx];
-    const prefQid = prefQ ? (prefQ.id || preferredIdx + 1) : null;
-    if (prefQid && !answersMap[prefQid]) {
-      return preferredIdx;
-    }
-    // If preferredIdx is already answered, jump to the next unanswered question after it
-    for (let i = preferredIdx + 1; i <= endIdx; i++) {
-      const q = quiz.questions[i];
-      const qid = q.id || i + 1;
-      if (!answersMap[qid]) return i;
-    }
-  }
-  for (let i = startIdx; i <= endIdx; i++) {
-    const q = quiz.questions[i];
-    const qid = q.id || i + 1;
-    if (!answersMap[qid]) return i;
-  }
-  if (preferredIdx !== null && preferredIdx >= startIdx && preferredIdx <= endIdx) {
-    return preferredIdx;
-  }
-  return startIdx;
-}
-
 function updateActiveQuizRangeBadge() {
   if (!activeQuizRangeLabel || !openQuizRangeBtn) return;
   const { start, end, total, isSubRange } = getNormalizedQuizRange();
@@ -2152,54 +2065,21 @@ function updateActiveQuizRangeBadge() {
 function startQuizSession(options = {}) {
   if (!currentQuizData || !currentQuizData.questions) return;
   const total = currentQuizData.questions.length;
-  const saved = options.restoreProgress ? getQuizProgress(currentQuizData) : null;
 
   if (options.rangeStart != null || options.rangeEnd != null) {
     quizActiveRange = {
       start: options.rangeStart ?? 1,
       end: options.rangeEnd ?? total
     };
-  } else if (saved && saved.rangeStart != null && saved.rangeEnd != null) {
-    quizActiveRange = {
-      start: Math.max(1, Math.min(total, saved.rangeStart)),
-      end: Math.max(1, Math.min(total, saved.rangeEnd))
-    };
-    if (quizActiveRange.end < quizActiveRange.start) {
-      quizActiveRange = { start: 1, end: total };
-    }
   } else {
     quizActiveRange = { start: 1, end: total };
   }
 
-  if (options.keepAnswers !== false && saved && saved.answers && typeof saved.answers === 'object') {
-    quizUserAnswers = { ...saved.answers };
-  } else if (options.preserveCurrentAnswers) {
-    // keep current quizUserAnswers in memory
-  } else {
-    quizUserAnswers = {};
-  }
-
-  const { startIdx, endIdx, count } = getNormalizedQuizRange();
-
-  if (options.clearRangeAnswers) {
-    for (let idx = startIdx; idx <= endIdx; idx++) {
-      const q = currentQuizData.questions[idx];
-      if (!q) continue;
-      const qid = q.id || idx + 1;
-      delete quizUserAnswers[qid];
-    }
-  }
+  quizUserAnswers = {};
+  const { startIdx, endIdx } = getNormalizedQuizRange();
 
   if (options.startAtIdx != null) {
     currentQuestionIndex = Math.max(startIdx, Math.min(endIdx, options.startAtIdx));
-  } else if (saved && options.restoreProgress) {
-    currentQuestionIndex = findSmartResumeIndex(
-      currentQuizData,
-      quizUserAnswers,
-      startIdx,
-      endIdx,
-      typeof saved.currentQuestionIndex === 'number' ? saved.currentQuestionIndex : null
-    );
   } else {
     currentQuestionIndex = startIdx;
   }
@@ -2222,60 +2102,24 @@ function startQuizSession(options = {}) {
     updateAutoSaveUI('saved_local');
   }
   renderQuizPlayer();
-
-  if (count > 0 && quizScore.answeredInRange === count) {
-    showQuizResults(true);
-  } else {
-    quizResultsCard.classList.add('hidden');
-  }
-
-  if (options.saveProgress !== false && (options.rangeStart != null || options.rangeEnd != null || options.clearRangeAnswers)) {
-    saveCurrentQuizProgress();
-  }
+  quizResultsCard.classList.add('hidden');
 
   const emptyCard = document.getElementById('quiz-empty-card');
   if (emptyCard) emptyCard.classList.add('hidden');
   quizPlayerCard.classList.remove('hidden');
-
-  return {
-    resumed: !!(saved && options.restoreProgress && (Object.keys(quizUserAnswers).length > 0 || currentQuestionIndex > 0 || quizActiveRange.start > 1 || quizActiveRange.end < total)),
-    answeredTotal: Object.keys(quizUserAnswers).length,
-    currentQNum: currentQuestionIndex + 1
-  };
 }
 
 function resetCurrentQuiz() {
   if (!currentQuizData || !currentQuizData.questions) return;
-  const { startIdx, endIdx, isSubRange } = getNormalizedQuizRange();
+  const { start, end, startIdx, isSubRange } = getNormalizedQuizRange();
 
+  startQuizSession({
+    rangeStart: start,
+    rangeEnd: end,
+    startAtIdx: startIdx
+  });
   if (isSubRange) {
-    // Clear answers only for the active part/range, keeping other parts intact
-    for (let idx = startIdx; idx <= endIdx; idx++) {
-      const q = currentQuizData.questions[idx];
-      if (!q) continue;
-      const qid = q.id || idx + 1;
-      delete quizUserAnswers[qid];
-    }
-    currentQuestionIndex = startIdx;
-    saveCurrentQuizProgress();
-    startQuizSession({
-      rangeStart: quizActiveRange.start,
-      rangeEnd: quizActiveRange.end,
-      preserveCurrentAnswers: true,
-      startAtIdx: startIdx,
-      saveProgress: true
-    });
-    showToast(`Reset questions Q${quizActiveRange.start}–${quizActiveRange.end}.`, 'info');
-  } else {
-    quizUserAnswers = {};
-    clearQuizProgress(currentQuizData);
-    startQuizSession({
-      rangeStart: 1,
-      rangeEnd: currentQuizData.questions.length,
-      keepAnswers: false,
-      startAtIdx: 0,
-      saveProgress: false
-    });
+    showToast(`Restarted Q${start}–Q${end}.`, 'info');
   }
 }
 
@@ -2525,7 +2369,6 @@ function updateQuizViewDisplay() {
         pill.title = `Jump to Question ${idx + 1}`;
         pill.addEventListener('click', () => {
           currentQuestionIndex = idx;
-          saveCurrentQuizProgress();
           updateQuizViewDisplay();
           window.scrollTo({ top: 0, behavior: 'smooth' });
         });
@@ -2609,7 +2452,6 @@ function handleAnswerSelect(questionId, selectedLetter) {
   if (expBox) expBox.classList.remove('hidden');
 
   recalculateQuizScoreForRange();
-  saveCurrentQuizProgress();
   updateQuizScoreUI();
   updateQuizViewDisplay();
 
@@ -2670,9 +2512,7 @@ function handleStartNextQuizPart() {
   startQuizSession({
     rangeStart: nextStart,
     rangeEnd: nextEnd,
-    preserveCurrentAnswers: true,
-    startAtIdx: nextStart - 1,
-    saveProgress: true
+    startAtIdx: nextStart - 1
   });
   window.scrollTo({ top: 0, behavior: 'smooth' });
   showToast(`Started Q${nextStart}–Q${nextEnd}!`, 'success');
@@ -2730,9 +2570,8 @@ async function handleDeleteSingleQuestion(questionId) {
     if (currentQuestionIndex < startIdx) currentQuestionIndex = startIdx;
   }
 
-  // 4. Recalculate quiz scores & persist updated progress
+  // 4. Recalculate quiz scores
   recalculateQuizScoreForRange();
-  saveCurrentQuizProgress();
   updateActiveQuizRangeBadge();
 
   // 5. Auto-save the updated questions list to both localStorage and MongoDB in background
@@ -2986,9 +2825,53 @@ function handleCreateNewSection() {
   }
 }
 
+function updateReorderFoldersButtonUI() {
+  if (!toggleReorderFoldersBtn || !toggleReorderFoldersLabel) return;
+  if (isReorderingFolders) {
+    toggleReorderFoldersBtn.className = 'px-2.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-500 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm';
+    toggleReorderFoldersLabel.textContent = 'Done';
+  } else {
+    toggleReorderFoldersBtn.className = 'px-2.5 py-1.5 bg-surface-900 hover:bg-surface-800 text-slate-300 hover:text-white border border-surface-800 hover:border-surface-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm';
+    toggleReorderFoldersLabel.textContent = 'Reorder';
+  }
+}
+
+function reorderSectionByName(fromSection, toSection) {
+  if (!fromSection || !toSection || fromSection === toSection) return;
+  if (fromSection === 'All' || toSection === 'All') return;
+  const movable = getStoredSections().filter(s => s !== 'All');
+  const fromIdx = movable.indexOf(fromSection);
+  const toIdx = movable.indexOf(toSection);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+
+  movable.splice(fromIdx, 1);
+  movable.splice(toIdx, 0, fromSection);
+  saveStoredSections(['All', ...movable]);
+  populateSectionDropdown();
+  renderLibrarySections();
+}
+
+function shiftSectionOrder(sectionName, delta) {
+  if (!sectionName || sectionName === 'All') return;
+  const movable = getStoredSections().filter(s => s !== 'All');
+  const idx = movable.indexOf(sectionName);
+  if (idx === -1) return;
+  const nextIdx = idx + delta;
+  if (nextIdx < 0 || nextIdx >= movable.length) return;
+
+  movable.splice(idx, 1);
+  movable.splice(nextIdx, 0, sectionName);
+  saveStoredSections(['All', ...movable]);
+  populateSectionDropdown();
+  renderLibrarySections();
+}
+
 function renderLibrarySections() {
   if (!librarySectionPills) return;
-  const sections = getStoredSections();
+  const rawSections = getStoredSections();
+  // Always keep 'All' pinned first
+  const movableSections = rawSections.filter(s => s !== 'All');
+  const sections = ['All', ...movableSections];
   const allQuizzes = getSavedQuizzes();
 
   librarySectionPills.innerHTML = '';
@@ -2996,33 +2879,69 @@ function renderLibrarySections() {
   sections.forEach(sec => {
     const count = sec === 'All' ? allQuizzes.length : allQuizzes.filter(q => (q.section || 'General') === sec).length;
     const isActive = activeSectionFilter === sec;
-    const canDelete = sec !== 'All' && sec !== 'General';
+    const isAll = sec === 'All';
+    const canDelete = !isAll && sec !== 'General';
+    const movableIdx = movableSections.indexOf(sec);
+    const canMoveLeft = !isAll && movableIdx > 0;
+    const canMoveRight = !isAll && movableIdx < movableSections.length - 1;
 
     const pill = document.createElement('div');
-    pill.className = `px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 text-xs ${
+    pill.dataset.section = sec;
+    if (!isAll) {
+      pill.draggable = true;
+    }
+    pill.className = `folder-pill px-3.5 py-1.5 rounded-xl font-bold transition-all whitespace-nowrap flex items-center gap-1.5 text-xs ${
+      isAll ? 'cursor-pointer' : (isReorderingFolders ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')
+    } ${
       isActive
         ? 'bg-rose-600 text-white shadow-md'
         : 'bg-surface-850 hover:bg-surface-800 text-slate-300 hover:text-white border border-surface-700/80'
     }`;
 
     pill.innerHTML = `
+      ${isReorderingFolders && !isAll ? `
+        <button type="button" class="move-sec-left-btn w-5 h-5 rounded-md bg-black/25 hover:bg-black/45 flex items-center justify-center text-[10px] ${canMoveLeft ? 'cursor-pointer text-white' : 'opacity-25 cursor-not-allowed'}" ${canMoveLeft ? '' : 'disabled'} title="Move left">
+          <i class="fa-solid fa-chevron-left"></i>
+        </button>
+      ` : ''}
       <span>${escapeHtml(sec)}</span>
       <span class="text-[10px] opacity-75 font-mono">(${count})</span>
-      ${canDelete ? `
+      ${isReorderingFolders && !isAll ? `
+        <button type="button" class="move-sec-right-btn w-5 h-5 rounded-md bg-black/25 hover:bg-black/45 flex items-center justify-center text-[10px] ${canMoveRight ? 'cursor-pointer text-white' : 'opacity-25 cursor-not-allowed'}" ${canMoveRight ? '' : 'disabled'} title="Move right">
+          <i class="fa-solid fa-chevron-right"></i>
+        </button>
+      ` : (canDelete ? `
         <span class="delete-sec-btn ml-1 hover:text-red-400 p-0.5 rounded cursor-pointer" title="Delete folder ${escapeHtml(sec)}">
           <i class="fa-solid fa-xmark text-[10px]"></i>
         </span>
-      ` : ''}
+      ` : '')}
     `;
 
     pill.addEventListener('click', (e) => {
-      if (e.target.closest('.delete-sec-btn')) return;
+      if (e.target.closest('.delete-sec-btn') || e.target.closest('.move-sec-left-btn') || e.target.closest('.move-sec-right-btn')) return;
       activeSectionFilter = sec;
       renderLibrarySections();
       renderLibraryQuizzesGrid();
     });
 
-    if (canDelete) {
+    if (isReorderingFolders && !isAll) {
+      const leftBtn = pill.querySelector('.move-sec-left-btn');
+      const rightBtn = pill.querySelector('.move-sec-right-btn');
+      if (leftBtn) {
+        leftBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          shiftSectionOrder(sec, -1);
+        });
+      }
+      if (rightBtn) {
+        rightBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          shiftSectionOrder(sec, 1);
+        });
+      }
+    }
+
+    if (canDelete && !isReorderingFolders) {
       const delBtn = pill.querySelector('.delete-sec-btn');
       if (delBtn) {
         delBtn.addEventListener('click', (e) => {
@@ -3030,6 +2949,113 @@ function renderLibrarySections() {
           handleDeleteSection(sec);
         });
       }
+    }
+
+    // Desktop Mouse Drag & Drop + Mobile Touch Long-Press Drag & Drop
+    if (!isAll) {
+      pill.addEventListener('dragstart', (e) => {
+        draggedSectionName = sec;
+        pill.classList.add('opacity-50', 'scale-95');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', sec);
+        }
+      });
+
+      pill.addEventListener('dragend', () => {
+        draggedSectionName = null;
+        pill.classList.remove('opacity-50', 'scale-95');
+        librarySectionPills.querySelectorAll('.folder-pill').forEach(el => {
+          el.classList.remove('ring-2', 'ring-rose-400');
+        });
+      });
+
+      pill.addEventListener('dragover', (e) => {
+        if (!draggedSectionName || draggedSectionName === sec) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        pill.classList.add('ring-2', 'ring-rose-400');
+      });
+
+      pill.addEventListener('dragleave', () => {
+        pill.classList.remove('ring-2', 'ring-rose-400');
+      });
+
+      pill.addEventListener('drop', (e) => {
+        e.preventDefault();
+        pill.classList.remove('ring-2', 'ring-rose-400');
+        const from = draggedSectionName || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : null);
+        if (from && from !== sec) {
+          reorderSectionByName(from, sec);
+        }
+        draggedSectionName = null;
+      });
+
+      // Touch Long-Press (260ms) Drag & Drop for Mobile Phones
+      let touchHoldTimer = null;
+      let isTouchDragging = false;
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let touchTargetSec = null;
+
+      pill.addEventListener('touchstart', (e) => {
+        if (e.target.closest('button, .delete-sec-btn') || e.touches.length !== 1) return;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchTargetSec = null;
+
+        touchHoldTimer = setTimeout(() => {
+          isTouchDragging = true;
+          draggedSectionName = sec;
+          pill.classList.add('ring-2', 'ring-rose-400', 'scale-105', 'opacity-90');
+          if (navigator.vibrate) {
+            try { navigator.vibrate(15); } catch (_) {}
+          }
+        }, 260);
+      }, { passive: true });
+
+      pill.addEventListener('touchmove', (e) => {
+        if (!e.touches.length) return;
+        const t = e.touches[0];
+        if (!isTouchDragging) {
+          if (Math.abs(t.clientX - touchStartX) > 10 || Math.abs(t.clientY - touchStartY) > 10) {
+            clearTimeout(touchHoldTimer);
+            touchHoldTimer = null;
+          }
+          return;
+        }
+        e.preventDefault();
+        const hoveredEl = document.elementFromPoint(t.clientX, t.clientY)?.closest('.folder-pill');
+        librarySectionPills.querySelectorAll('.folder-pill').forEach(el => {
+          if (el !== pill) el.classList.remove('ring-2', 'ring-amber-400');
+        });
+        if (hoveredEl && hoveredEl !== pill && hoveredEl.dataset.section && hoveredEl.dataset.section !== 'All') {
+          touchTargetSec = hoveredEl.dataset.section;
+          hoveredEl.classList.add('ring-2', 'ring-amber-400');
+        } else {
+          touchTargetSec = null;
+        }
+      }, { passive: false });
+
+      const finishTouchDrag = () => {
+        clearTimeout(touchHoldTimer);
+        touchHoldTimer = null;
+        if (isTouchDragging) {
+          isTouchDragging = false;
+          pill.classList.remove('ring-2', 'ring-rose-400', 'scale-105', 'opacity-90');
+          librarySectionPills.querySelectorAll('.folder-pill').forEach(el => {
+            el.classList.remove('ring-2', 'ring-amber-400');
+          });
+          if (touchTargetSec && touchTargetSec !== sec) {
+            reorderSectionByName(sec, touchTargetSec);
+          }
+          draggedSectionName = null;
+          touchTargetSec = null;
+        }
+      };
+
+      pill.addEventListener('touchend', finishTouchDrag);
+      pill.addEventListener('touchcancel', finishTouchDrag);
     }
 
     librarySectionPills.appendChild(pill);
@@ -3112,12 +3138,6 @@ function renderLibraryQuizzesGrid() {
   quizzes.forEach((quiz) => {
     const isSelected = selectedQuizIds.has(quiz.id);
     const totalQCount = quiz.total_questions || (quiz.questions ? quiz.questions.length : 0);
-    const savedProg = getQuizProgress(quiz);
-    const solvedCount = savedProg && savedProg.answers ? Object.keys(savedProg.answers).length : 0;
-    const hasProgress = !!(savedProg && (solvedCount > 0 || (savedProg.currentQuestionIndex || 0) > 0 || (savedProg.rangeStart && savedProg.rangeStart > 1) || (savedProg.rangeEnd && totalQCount > 0 && savedProg.rangeEnd < totalQCount)));
-    const progressPct = totalQCount > 0 ? Math.min(100, Math.round((solvedCount / totalQCount) * 100)) : 0;
-    const resumeQNum = savedProg && typeof savedProg.currentQuestionIndex === 'number' ? (savedProg.currentQuestionIndex + 1) : 1;
-    const hasCustomRange = !!(savedProg && savedProg.rangeStart && savedProg.rangeEnd && totalQCount > 0 && (savedProg.rangeStart > 1 || savedProg.rangeEnd < totalQCount));
 
     const card = document.createElement('div');
     card.id = `lib-card-${quiz.id}`;
@@ -3158,32 +3178,17 @@ function renderLibraryQuizzesGrid() {
             <i class="fa-solid fa-trophy text-[9px]"></i> Score: ${quiz.score}
           </div>
         ` : ''}
-
-        ${hasProgress ? `
-          <div class="mt-2.5 bg-surface-950/80 border border-surface-800 rounded-xl p-2 space-y-1">
-            <div class="flex items-center justify-between text-[10px]">
-              <span class="text-amber-300 font-bold flex items-center gap-1">
-                <i class="fa-solid fa-clock-rotate-left text-[9px]"></i>
-                ${solvedCount}/${totalQCount} Done${hasCustomRange ? ` • Part Q${savedProg.rangeStart}–${savedProg.rangeEnd}` : ''}
-              </span>
-              <span class="font-mono text-slate-400">Q${resumeQNum}</span>
-            </div>
-            <div class="w-full h-1.5 bg-surface-850 rounded-full overflow-hidden">
-              <div class="h-full bg-gradient-to-r from-amber-500 to-emerald-500 rounded-full" style="width: ${progressPct}%"></div>
-            </div>
-          </div>
-        ` : ''}
       </div>
 
       <div class="flex items-center justify-between pt-3 border-t border-surface-800 gap-2">
         <div class="flex items-center gap-1.5 min-w-0">
-          <button class="px-3 py-1.5 ${hasProgress ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40' : 'bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 border-rose-500/30'} hover:text-white border rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 play-saved-btn shadow-sm" data-id="${quiz.id}">
-            <i class="fa-solid ${hasProgress ? 'fa-forward-step text-amber-400' : 'fa-play text-rose-400'} text-[9px]"></i>
-            <span>${hasProgress ? 'Resume' : 'Start'}</span>
+          <button class="px-3 py-1.5 bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 hover:text-white border border-rose-500/30 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 play-saved-btn shadow-sm" data-id="${quiz.id}">
+            <i class="fa-solid fa-play text-[9px] text-rose-400"></i>
+            <span>Start</span>
           </button>
 
-          <button class="px-2.5 py-1.5 bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-amber-300 border border-surface-700 hover:border-amber-500/40 rounded-xl text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 pick-parts-saved-btn" data-id="${quiz.id}" title="Select Part or Start Question Number">
-            <i class="fa-solid fa-sliders text-[9px] text-amber-400"></i>
+          <button class="px-2.5 py-1.5 bg-surface-800 hover:bg-surface-750 text-slate-300 hover:text-white border border-surface-700 rounded-xl text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 pick-parts-saved-btn" data-id="${quiz.id}" title="Select Part or Range">
+            <i class="fa-solid fa-sliders text-[9px] text-rose-400"></i>
             <span>Parts</span>
           </button>
         </div>
@@ -4093,15 +4098,13 @@ async function loadSavedQuiz(quizId, rangeOptions = null) {
     initOrUpdatePlayer(quiz.video_id);
   }
 
-  // Switch to Quiz Arena Page and launch (resuming saved progress unless rangeOptions overrides)
+  // Switch to Quiz Arena Page and launch
   switchPage('quiz');
-  const sessionInfo = startQuizSession(rangeOptions || { restoreProgress: true });
+  startQuizSession(rangeOptions || {});
   updatePushActiveQuizButtonState();
 
   if (rangeOptions && rangeOptions.rangeStart != null) {
-    showToast(`Started "${quiz.title}" from Q${rangeOptions.rangeStart} to Q${rangeOptions.rangeEnd}!`, 'success');
-  } else if (sessionInfo && sessionInfo.resumed) {
-    showToast(`Resumed "${quiz.title}" at Q${sessionInfo.currentQNum} (${sessionInfo.answeredTotal}/${quiz.questions.length} solved)!`, 'success');
+    showToast(`Started "${quiz.title}" (Q${rangeOptions.rangeStart}–Q${rangeOptions.rangeEnd})`, 'success');
   } else {
     showToast(`Loaded "${quiz.title}"! Ready to practice.`, 'success');
   }
@@ -4122,40 +4125,31 @@ function openQuizRangeModal(quiz) {
   rangeModalTargetQuiz = quiz;
 
   const total = quiz.questions.length;
-  const saved = getQuizProgress(quiz);
-  const answersMap = (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz))
-    ? quizUserAnswers
-    : (saved && saved.answers ? saved.answers : {});
-  const solvedCount = Object.keys(answersMap).length;
 
   // Pick a clean default chunk size (10, 25, 50, or 100)
-  if (saved && saved.partSize && [10, 25, 50, 100].includes(saved.partSize)) {
-    rangeModalChunkSize = saved.partSize;
-  } else if (total <= 30) {
-    rangeModalChunkSize = 10;
-  } else if (total <= 80) {
-    rangeModalChunkSize = 25;
-  } else {
+  if (![10, 25, 50, 100].includes(rangeModalChunkSize)) {
     rangeModalChunkSize = 50;
+  }
+  if (total <= 30) {
+    rangeModalChunkSize = 10;
+  } else if (total <= 80 && rangeModalChunkSize === 100) {
+    rangeModalChunkSize = 25;
   }
 
   if (rangeModalQuizTitle) rangeModalQuizTitle.textContent = quiz.title || 'Select Range or Part';
   if (rangeModalQuizSubtitle) {
-    rangeModalQuizSubtitle.textContent = solvedCount > 0
-      ? `${total} Questions • ${solvedCount} Solved`
-      : `${total} Questions`;
+    rangeModalQuizSubtitle.textContent = `${total} Questions`;
   }
 
   // Default From/To inputs
   let initStart = 1;
   let initEnd = total;
-  if (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz)) {
+  const activeKey = currentQuizData ? (currentQuizData.storageId || currentQuizData.id || currentQuizData.code) : null;
+  const targetKey = quiz.storageId || quiz.id || quiz.code;
+  if (activeKey && targetKey && String(activeKey) === String(targetKey)) {
     const active = getNormalizedQuizRange();
     initStart = active.start;
     initEnd = active.end;
-  } else if (saved && saved.rangeStart && saved.rangeEnd) {
-    initStart = Math.max(1, Math.min(total, saved.rangeStart));
-    initEnd = Math.max(initStart, Math.min(total, saved.rangeEnd));
   }
 
   if (rangeStartQInput) {
@@ -4169,30 +4163,8 @@ function openQuizRangeModal(quiz) {
     rangeEndQInput.value = initEnd;
   }
 
-  // Show "Resume Q#" button only when there is partial progress
-  const firstUnsolvedIdx = findSmartResumeIndex(quiz, answersMap, 0, total - 1, null);
-  const hasPartialProgress = solvedCount > 0 && solvedCount < total;
-  if (rangePresetUnsolvedBtn) {
-    if (hasPartialProgress) {
-      rangePresetUnsolvedBtn.textContent = `Resume Q${firstUnsolvedIdx + 1}`;
-      rangePresetUnsolvedBtn.dataset.startQ = firstUnsolvedIdx + 1;
-      rangePresetUnsolvedBtn.classList.remove('hidden');
-    } else {
-      rangePresetUnsolvedBtn.classList.add('hidden');
-    }
-  }
-
-  // Show Reset Progress footer only when progress exists
-  if (rangeModalFooter) {
-    if (solvedCount > 0) {
-      rangeModalFooter.classList.remove('hidden');
-    } else {
-      rangeModalFooter.classList.add('hidden');
-    }
-  }
-
   updateRangeChunkSizeButtonsUI();
-  renderQuizRangePartsGrid(answersMap);
+  renderQuizRangePartsGrid();
 
   quizRangeModal.classList.remove('hidden');
   quizRangeModal.classList.add('flex');
@@ -4228,16 +4200,10 @@ function updateRangeChunkSizeButtonsUI() {
   });
 }
 
-function renderQuizRangePartsGrid(answersMapOverride = null) {
+function renderQuizRangePartsGrid() {
   if (!rangePartsGrid || !rangeModalTargetQuiz || !rangeModalTargetQuiz.questions) return;
   const quiz = rangeModalTargetQuiz;
   const total = quiz.questions.length;
-  const saved = getQuizProgress(quiz);
-  const answersMap = answersMapOverride || (
-    (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz))
-      ? quizUserAnswers
-      : (saved && saved.answers ? saved.answers : {})
-  );
 
   const chunkSize = Math.max(1, rangeModalChunkSize || 50);
   const totalParts = Math.ceil(total / chunkSize);
@@ -4248,47 +4214,23 @@ function renderQuizRangePartsGrid(answersMapOverride = null) {
   for (let p = 0; p < totalParts; p++) {
     const partStart = p * chunkSize + 1;
     const partEnd = Math.min(total, (p + 1) * chunkSize);
-    const partTotal = partEnd - partStart + 1;
-
-    let partSolved = 0;
-    for (let idx = partStart - 1; idx < partEnd; idx++) {
-      const q = quiz.questions[idx];
-      const qid = q ? (q.id || idx + 1) : (idx + 1);
-      if (answersMap[qid]) partSolved++;
-    }
-    const pct = Math.round((partSolved / partTotal) * 100);
-    const isComplete = partSolved === partTotal;
     const isCurrentSelection = (selStart === partStart && selEnd === partEnd);
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `text-left p-2.5 rounded-2xl border transition-all cursor-pointer space-y-1 ${
+    btn.className = `text-left p-2.5 rounded-2xl border transition-all cursor-pointer space-y-0.5 ${
       isCurrentSelection
-        ? 'bg-amber-500/15 border-amber-400 ring-1 ring-amber-400/50'
-        : isComplete
-          ? 'bg-emerald-950/30 border-emerald-500/35 hover:border-emerald-400'
-          : 'bg-surface-950/80 border-surface-800 hover:border-rose-500/50 hover:bg-surface-850'
+        ? 'bg-rose-500/15 border-rose-500/60 ring-1 ring-rose-500/40'
+        : 'bg-surface-950/80 border-surface-800 hover:border-rose-500/50 hover:bg-surface-850'
     }`;
 
     btn.innerHTML = `
-      <div class="flex items-center justify-between gap-1">
-        <span class="text-[11px] font-extrabold ${isCurrentSelection ? 'text-amber-300' : isComplete ? 'text-emerald-300' : 'text-white'}">
-          Part ${p + 1}
-        </span>
-        ${partSolved > 0 ? `
-          <span class="text-[10px] font-mono ${isComplete ? 'text-emerald-400' : 'text-slate-400'}">
-            ${partSolved}/${partTotal}
-          </span>
-        ` : ''}
+      <div class="text-[11px] font-extrabold ${isCurrentSelection ? 'text-rose-300' : 'text-white'}">
+        Part ${p + 1}
       </div>
       <div class="text-xs font-mono font-bold text-slate-300">
         ${partStart} – ${partEnd}
       </div>
-      ${partSolved > 0 ? `
-        <div class="w-full h-1 bg-surface-800 rounded-full overflow-hidden">
-          <div class="h-full ${isComplete ? 'bg-emerald-500' : 'bg-rose-500'} rounded-full" style="width: ${pct}%"></div>
-        </div>
-      ` : ''}
     `;
 
     btn.addEventListener('click', () => {
@@ -4306,13 +4248,6 @@ function applySelectedQuizRange(startQ, endQ) {
   const s = Math.max(1, Math.min(total, parseInt(startQ, 10) || 1));
   const e = Math.max(s, Math.min(total, parseInt(endQ, 10) || total));
 
-  const isSameActiveQuiz = !!(currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz));
-  const saved = getQuizProgress(quiz);
-  const existingAnswers = {
-    ...(saved && saved.answers ? saved.answers : {}),
-    ...(isSameActiveQuiz ? quizUserAnswers : {})
-  };
-
   // Ensure quiz is active in Quiz Arena
   currentQuizData = quiz;
   currentQuizData.storageId = quiz.id || quiz.storageId;
@@ -4322,25 +4257,15 @@ function applySelectedQuizRange(startQ, endQ) {
     initOrUpdatePlayer(quiz.video_id);
   }
 
-  // Land on first unanswered question inside the chosen range
-  const startIdx = s - 1;
-  const endIdx = e - 1;
-  const resumeIdx = findSmartResumeIndex(quiz, existingAnswers, startIdx, endIdx, startIdx);
-
   closeQuizRangeModal();
   switchPage('quiz');
 
-  quizUserAnswers = existingAnswers;
   startQuizSession({
     rangeStart: s,
     rangeEnd: e,
-    preserveCurrentAnswers: true,
-    clearRangeAnswers: false,
-    startAtIdx: resumeIdx,
-    saveProgress: true
+    startAtIdx: s - 1
   });
   updatePushActiveQuizButtonState();
-  renderLibraryQuizzesGrid();
 
   showToast(`Started Q${s}–Q${e} (${e - s + 1} Questions)`, 'success');
 }
@@ -4362,14 +4287,6 @@ if (rangeEndQInput) {
     renderQuizRangePartsGrid();
   });
 }
-if (rangePresetUnsolvedBtn) {
-  rangePresetUnsolvedBtn.addEventListener('click', () => {
-    if (!rangeModalTargetQuiz) return;
-    const total = rangeModalTargetQuiz.questions.length;
-    const startQ = parseInt(rangePresetUnsolvedBtn.dataset.startQ, 10) || 1;
-    applySelectedQuizRange(startQ, total);
-  });
-}
 document.querySelectorAll('.range-chunk-size-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     rangeModalChunkSize = parseInt(btn.dataset.size, 10) || 50;
@@ -4381,29 +4298,6 @@ if (applyQuizRangeBtn) {
   applyQuizRangeBtn.addEventListener('click', () => {
     const { start, end } = getValidatedModalRange();
     applySelectedQuizRange(start, end);
-  });
-}
-if (rangeClearProgressBtn) {
-  rangeClearProgressBtn.addEventListener('click', () => {
-    if (!rangeModalTargetQuiz) return;
-    const targetQuiz = rangeModalTargetQuiz;
-    clearQuizProgress(targetQuiz);
-    if (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(targetQuiz)) {
-      quizUserAnswers = {};
-      quizActiveRange = { start: 1, end: targetQuiz.questions.length };
-      currentQuestionIndex = 0;
-      startQuizSession({ rangeStart: 1, rangeEnd: targetQuiz.questions.length, keepAnswers: false, startAtIdx: 0, saveProgress: false });
-    }
-    if (rangeStartQInput) rangeStartQInput.value = 1;
-    if (rangeEndQInput) rangeEndQInput.value = targetQuiz.questions.length;
-    if (rangeModalQuizSubtitle) {
-      rangeModalQuizSubtitle.textContent = `${targetQuiz.questions.length} Questions`;
-    }
-    if (rangePresetUnsolvedBtn) rangePresetUnsolvedBtn.classList.add('hidden');
-    if (rangeModalFooter) rangeModalFooter.classList.add('hidden');
-    renderQuizRangePartsGrid({});
-    renderLibraryQuizzesGrid();
-    showToast('Progress reset.', 'info');
   });
 }
 
@@ -4426,7 +4320,6 @@ async function deleteSavedQuiz(quizId) {
   let remaining = quizzes.filter(q => q.id !== quizId);
   saveSavedQuizzesLocally(remaining);
   QuizStorageDB.deleteQuiz(quizId);
-  clearQuizProgress(targetQuiz || { id: quizId });
   selectedQuizIds.delete(quizId);
   updateMultiSelectUI();
   updateSavedQuizBadge();
@@ -4467,7 +4360,7 @@ function handleImportQuizFile(e) {
       currentQuizData = imported;
       activeQuizBadge.classList.remove('hidden');
       switchPage('quiz');
-      startQuizSession({ restoreProgress: true });
+      startQuizSession();
       await autoSaveQuiz(imported, { section: imported.section });
       showToast(`🎉 Imported ${imported.questions.length} questions & Auto-Saved!`, 'success');
     } catch (err) {
@@ -4723,7 +4616,7 @@ async function handleExecuteImportCode() {
 
     await autoSaveQuiz(currentQuizData, { section: chosenFolder });
     switchPage('quiz');
-    startQuizSession({ restoreProgress: true });
+    startQuizSession();
 
     if (currentUser) {
       showToast(`🎉 Imported "${quizData.title}" into Cloud ID (${currentUser.username}) & Library!`, 'success');
@@ -4947,7 +4840,7 @@ function renderMongoCatalogItems(searchFilter = '') {
         updateCloudCount();
 
         switchPage('quiz');
-        startQuizSession({ restoreProgress: true });
+        startQuizSession();
         updatePushActiveQuizButtonState();
         showToast(`🎉 Opened "${quiz.title}" in Quiz Arena!`, 'success');
       } catch (err) {

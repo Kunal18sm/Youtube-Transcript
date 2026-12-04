@@ -953,22 +953,29 @@
             <!-- Dynamic section pills like [All (8)] [General] [History] -->
           </div>
 
-          <!-- Sub-Row: Total Quizzes Info & Sort Selector (Separated with clean top divider) -->
-          <div class="flex items-center justify-between text-xs text-slate-400 px-1 pt-2 border-t border-surface-800/60">
-            <span class="text-xs text-slate-400 font-semibold flex items-center gap-1.5">
-              <i class="fa-solid fa-folder-tree text-rose-500 text-xs"></i>
-              <span>Quiz Sets Directory</span>
+          <!-- Sub-Row: Total Quizzes Info, Reorder Folders & Sort Selector -->
+          <div class="flex items-center justify-between gap-2 text-xs text-slate-400 px-1 pt-2 border-t border-surface-800/60">
+            <span class="text-xs text-slate-400 font-semibold flex items-center gap-1.5 min-w-0 truncate">
+              <i class="fa-solid fa-folder-tree text-rose-500 text-xs shrink-0"></i>
+              <span class="truncate">Quiz Sets Directory</span>
             </span>
 
-            <div class="flex items-center gap-1.5 text-xs text-slate-400 bg-surface-900 border border-surface-800 hover:border-surface-700 px-2.5 py-1.5 rounded-xl shrink-0 shadow-sm transition-colors">
-              <i class="fa-solid fa-arrow-down-a-z text-rose-500 text-xs"></i>
-              <span class="font-medium text-slate-400">Sort:</span>
-              <select id="library-sort-select" class="bg-transparent text-white font-semibold text-xs focus:outline-none cursor-pointer">
-                <option value="title_asc" selected class="bg-surface-900 text-white">A-Z</option>
-                <option value="title_desc" class="bg-surface-900 text-white">Z-A</option>
-                <option value="newest" class="bg-surface-900 text-white">Newest</option>
-                <option value="questions" class="bg-surface-900 text-white">Questions</option>
-              </select>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="toggle-reorder-folders-btn" type="button" class="px-2.5 py-1.5 bg-surface-900 hover:bg-surface-800 text-slate-300 hover:text-white border border-surface-800 hover:border-surface-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm" title="Reorder folders left or right">
+                <i class="fa-solid fa-arrows-left-right text-rose-500 text-[11px]"></i>
+                <span id="toggle-reorder-folders-label">Reorder</span>
+              </button>
+
+              <div class="flex items-center gap-1.5 text-xs text-slate-400 bg-surface-900 border border-surface-800 hover:border-surface-700 px-2.5 py-1.5 rounded-xl shrink-0 shadow-sm transition-colors">
+                <i class="fa-solid fa-arrow-down-a-z text-rose-500 text-xs"></i>
+                <span class="font-medium text-slate-400">Sort:</span>
+                <select id="library-sort-select" class="bg-transparent text-white font-semibold text-xs focus:outline-none cursor-pointer">
+                  <option value="title_asc" selected class="bg-surface-900 text-white">A-Z</option>
+                  <option value="title_desc" class="bg-surface-900 text-white">Z-A</option>
+                  <option value="newest" class="bg-surface-900 text-white">Newest</option>
+                  <option value="questions" class="bg-surface-900 text-white">Questions</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -1624,12 +1631,7 @@
 
         <!-- Custom Range -->
         <div class="bg-surface-950/70 border border-surface-800 rounded-2xl p-3 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-bold text-slate-200">Custom Range</span>
-            <button id="range-preset-unsolved-btn" type="button" class="hidden px-2.5 py-0.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold cursor-pointer transition-all">
-              Resume
-            </button>
-          </div>
+          <span class="block text-xs font-bold text-slate-200">Custom Range</span>
 
           <div class="flex items-end gap-2">
             <div class="flex-1">
@@ -1666,14 +1668,6 @@
 
       </div>
 
-      <!-- Optional Reset Progress (shown only when quiz has saved progress) -->
-      <div id="range-modal-footer" class="hidden border-t border-surface-800 pt-2.5 flex items-center justify-end">
-        <button id="range-clear-progress-btn" type="button" class="px-3 py-1.5 bg-surface-800 hover:bg-red-950/60 text-slate-300 hover:text-rose-300 border border-surface-700 hover:border-rose-500/40 rounded-xl text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5">
-          <i class="fa-solid fa-rotate-left text-[10px]"></i>
-          <span>Reset Progress</span>
-        </button>
-      </div>
-
     </div>
   </div>
 
@@ -1686,6 +1680,6 @@
   </div>
 
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script src="/static/app.js?v=6.6.2"></script>
+  <script src="/static/app.js?v=6.7.0"></script>
 </body>
 </html>
