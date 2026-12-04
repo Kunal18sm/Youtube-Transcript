@@ -2895,6 +2895,11 @@ function handleCreateNewSection() {
 }
 
 function updateReorderFoldersButtonUI() {
+  if (librarySectionPills) {
+    librarySectionPills.className = isReorderingFolders
+      ? 'flex flex-wrap items-center gap-2 text-xs py-1 w-full select-none'
+      : 'flex items-center gap-2 overflow-x-auto no-scrollbar text-xs py-1 w-full select-none';
+  }
   if (!toggleReorderFoldersBtn || !toggleReorderFoldersLabel) return;
   if (isReorderingFolders) {
     toggleReorderFoldersBtn.className = 'px-2.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white border border-rose-500 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm';
@@ -2935,13 +2940,43 @@ function shiftSectionOrder(sectionName, delta) {
   renderLibrarySections();
 }
 
+function findClosestDropFolderPill(container, draggedPill, clientX, clientY) {
+  if (!container) return null;
+  const candidates = Array.from(container.querySelectorAll('.folder-pill')).filter(
+    el => el !== draggedPill && el.dataset.section && el.dataset.section !== 'All'
+  );
+  if (candidates.length === 0) return null;
+
+  let best = null;
+  let bestDist = Infinity;
+  for (const el of candidates) {
+    const r = el.getBoundingClientRect();
+    // Skip pills on far-away rows unless no closer pill exists
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy * 1.6);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = el;
+    }
+  }
+  return bestDist <= 140 ? best : null;
+}
+
 function renderLibrarySections() {
   if (!librarySectionPills) return;
+  librarySectionPills.className = isReorderingFolders
+    ? 'flex flex-wrap items-center gap-2 text-xs py-1 w-full select-none'
+    : 'flex items-center gap-2 overflow-x-auto no-scrollbar text-xs py-1 w-full select-none';
+
   const rawSections = getStoredSections();
   // Always keep 'All' pinned first
   const movableSections = rawSections.filter(s => s !== 'All');
   const sections = ['All', ...movableSections];
   const allQuizzes = getSavedQuizzes();
+  const isDesktopPointer = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
   librarySectionPills.innerHTML = '';
 
@@ -2956,10 +2991,15 @@ function renderLibrarySections() {
 
     const pill = document.createElement('div');
     pill.dataset.section = sec;
-    if (!isAll) {
+    if (!isAll && isDesktopPointer) {
       pill.draggable = true;
     }
-    pill.className = `folder-pill px-3.5 py-1.5 rounded-xl font-bold transition-all whitespace-nowrap flex items-center gap-1.5 text-xs ${
+    pill.style.webkitUserSelect = 'none';
+    pill.style.webkitTouchCallout = 'none';
+    if (!isAll && isReorderingFolders) {
+      pill.style.touchAction = 'none';
+    }
+    pill.className = `folder-pill px-3.5 py-1.5 rounded-xl font-bold transition-all whitespace-nowrap flex items-center gap-1.5 text-xs select-none ${
       isAll ? 'cursor-pointer' : (isReorderingFolders ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')
     } ${
       isActive
@@ -2986,7 +3026,10 @@ function renderLibrarySections() {
       ` : '')}
     `;
 
+    let lastTouchDragEndedAt = 0;
+
     pill.addEventListener('click', (e) => {
+      if (Date.now() - lastTouchDragEndedAt < 350) return;
       if (e.target.closest('.delete-sec-btn') || e.target.closest('.move-sec-left-btn') || e.target.closest('.move-sec-right-btn')) return;
       activeSectionFilter = sec;
       renderLibrarySections();
@@ -3020,8 +3063,12 @@ function renderLibrarySections() {
       }
     }
 
-    // Desktop Mouse Drag & Drop + Mobile Touch Long-Press Drag & Drop
+    // Desktop Mouse Drag & Drop + Mobile Touch Drag & Drop
     if (!isAll) {
+      pill.addEventListener('contextmenu', (e) => {
+        if (!isDesktopPointer) e.preventDefault();
+      });
+
       pill.addEventListener('dragstart', (e) => {
         draggedSectionName = sec;
         pill.classList.add('opacity-50', 'scale-95');
@@ -3060,12 +3107,40 @@ function renderLibrarySections() {
         draggedSectionName = null;
       });
 
-      // Touch Long-Press (260ms) Drag & Drop for Mobile Phones
+      // Mobile Touch Drag & Drop (Instant drag in Reorder mode; 220ms long-press in Normal mode)
       let touchHoldTimer = null;
       let isTouchDragging = false;
       let touchStartX = 0;
       let touchStartY = 0;
       let touchTargetSec = null;
+      let ghostEl = null;
+
+      const createGhost = (x, y) => {
+        const r = pill.getBoundingClientRect();
+        const g = pill.cloneNode(true);
+        g.style.position = 'fixed';
+        g.style.left = `${x - r.width / 2}px`;
+        g.style.top = `${y - r.height / 2}px`;
+        g.style.width = `${r.width}px`;
+        g.style.zIndex = '9999';
+        g.style.pointerEvents = 'none';
+        g.style.opacity = '0.92';
+        g.style.transform = 'scale(1.06)';
+        g.style.boxShadow = '0 10px 25px rgba(0,0,0,0.45)';
+        g.classList.add('ring-2', 'ring-rose-400');
+        document.body.appendChild(g);
+        return g;
+      };
+
+      const startTouchDrag = (x, y) => {
+        isTouchDragging = true;
+        draggedSectionName = sec;
+        pill.classList.add('opacity-35');
+        ghostEl = createGhost(x, y);
+        if (navigator.vibrate) {
+          try { navigator.vibrate(12); } catch (_) {}
+        }
+      };
 
       pill.addEventListener('touchstart', (e) => {
         if (e.target.closest('button, .delete-sec-btn') || e.touches.length !== 1) return;
@@ -3073,34 +3148,59 @@ function renderLibrarySections() {
         touchStartY = e.touches[0].clientY;
         touchTargetSec = null;
 
+        if (isReorderingFolders) {
+          // In Reorder mode, touch-action:none is set and drag starts immediately on finger move
+          return;
+        }
+
         touchHoldTimer = setTimeout(() => {
-          isTouchDragging = true;
-          draggedSectionName = sec;
-          pill.classList.add('ring-2', 'ring-rose-400', 'scale-105', 'opacity-90');
-          if (navigator.vibrate) {
-            try { navigator.vibrate(15); } catch (_) {}
-          }
-        }, 260);
+          startTouchDrag(touchStartX, touchStartY);
+        }, 220);
       }, { passive: true });
 
       pill.addEventListener('touchmove', (e) => {
         if (!e.touches.length) return;
         const t = e.touches[0];
+
         if (!isTouchDragging) {
-          if (Math.abs(t.clientX - touchStartX) > 10 || Math.abs(t.clientY - touchStartY) > 10) {
-            clearTimeout(touchHoldTimer);
-            touchHoldTimer = null;
+          const moved = Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY);
+          if (isReorderingFolders) {
+            if (moved > 5) {
+              startTouchDrag(t.clientX, t.clientY);
+            } else {
+              return;
+            }
+          } else {
+            if (moved > 10) {
+              clearTimeout(touchHoldTimer);
+              touchHoldTimer = null;
+            }
+            return;
           }
-          return;
         }
+
         e.preventDefault();
-        const hoveredEl = document.elementFromPoint(t.clientX, t.clientY)?.closest('.folder-pill');
+        if (ghostEl) {
+          const w = ghostEl.offsetWidth || 80;
+          const h = ghostEl.offsetHeight || 30;
+          ghostEl.style.left = `${t.clientX - w / 2}px`;
+          ghostEl.style.top = `${t.clientY - h / 2}px`;
+        }
+
+        // Auto-scroll horizontal strip when dragging near edges in normal mode
+        if (!isReorderingFolders) {
+          const cr = librarySectionPills.getBoundingClientRect();
+          if (t.clientX < cr.left + 36) librarySectionPills.scrollLeft -= 12;
+          else if (t.clientX > cr.right - 36) librarySectionPills.scrollLeft += 12;
+        }
+
+        const targetEl = findClosestDropFolderPill(librarySectionPills, pill, t.clientX, t.clientY);
         librarySectionPills.querySelectorAll('.folder-pill').forEach(el => {
-          if (el !== pill) el.classList.remove('ring-2', 'ring-amber-400');
+          if (el !== pill) el.classList.remove('ring-2', 'ring-amber-400', 'scale-105');
         });
-        if (hoveredEl && hoveredEl !== pill && hoveredEl.dataset.section && hoveredEl.dataset.section !== 'All') {
-          touchTargetSec = hoveredEl.dataset.section;
-          hoveredEl.classList.add('ring-2', 'ring-amber-400');
+        if (targetEl) {
+          touchTargetSec = targetEl.dataset.section;
+          targetEl.classList.add('ring-2', 'ring-amber-400', 'scale-105');
         } else {
           touchTargetSec = null;
         }
@@ -3109,17 +3209,23 @@ function renderLibrarySections() {
       const finishTouchDrag = () => {
         clearTimeout(touchHoldTimer);
         touchHoldTimer = null;
+        if (ghostEl) {
+          ghostEl.remove();
+          ghostEl = null;
+        }
         if (isTouchDragging) {
           isTouchDragging = false;
-          pill.classList.remove('ring-2', 'ring-rose-400', 'scale-105', 'opacity-90');
+          lastTouchDragEndedAt = Date.now();
+          pill.classList.remove('opacity-35');
           librarySectionPills.querySelectorAll('.folder-pill').forEach(el => {
-            el.classList.remove('ring-2', 'ring-amber-400');
+            el.classList.remove('ring-2', 'ring-amber-400', 'scale-105');
           });
-          if (touchTargetSec && touchTargetSec !== sec) {
-            reorderSectionByName(sec, touchTargetSec);
-          }
+          const target = touchTargetSec;
           draggedSectionName = null;
           touchTargetSec = null;
+          if (target && target !== sec) {
+            reorderSectionByName(sec, target);
+          }
         }
       };
 
