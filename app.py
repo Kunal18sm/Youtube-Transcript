@@ -1363,39 +1363,45 @@ def auth_login_endpoint(payload: AuthPayload):
 
     check_login_rate_limit(uname)
 
-    user = users_col.find_one({"username": uname})
-    if user:
-        if not verify_password(user.get("password_hash", ""), pwd):
-            record_failed_login(uname)
-            raise HTTPException(status_code=401, detail="Incorrect password for this user ID.")
-        
-        # Upgrade to PBKDF2 if was legacy
-        if user.get("password_hash") != hash_password(pwd):
-            users_col.update_one({"username": uname}, {"$set": {"password_hash": hash_password(pwd)}})
-    else:
-        # Simple auto-registration on first login
-        users_col.insert_one({
+    try:
+        user = users_col.find_one({"username": uname})
+        if user:
+            if not verify_password(user.get("password_hash", ""), pwd):
+                record_failed_login(uname)
+                raise HTTPException(status_code=401, detail="Incorrect password for this user ID.")
+            
+            # Upgrade to PBKDF2 if was legacy
+            if user.get("password_hash") != hash_password(pwd):
+                users_col.update_one({"username": uname}, {"$set": {"password_hash": hash_password(pwd)}})
+        else:
+            # Simple auto-registration on first login
+            users_col.insert_one({
+                "username": uname,
+                "password_hash": hash_password(pwd),
+                "created_at": time.time(),
+                "created_at_str": time.strftime("%Y-%m-%d %H:%M:%S")
+            })
+
+        clear_failed_login(uname)
+
+        # Cryptographically secure random session token
+        token = secrets.token_hex(32)
+        users_col.update_one({"username": uname}, {"$set": {"session_token": token, "last_login": time.time()}})
+
+        cloud_count = quizzes_col.count_documents({"$or": [{"linked_users": uname}, {"username": uname}]}) if quizzes_col is not None else 0
+
+        return {
+            "success": True,
             "username": uname,
-            "password_hash": hash_password(pwd),
-            "created_at": time.time(),
-            "created_at_str": time.strftime("%Y-%m-%d %H:%M:%S")
-        })
-
-    clear_failed_login(uname)
-
-    # Cryptographically secure random session token
-    token = secrets.token_hex(32)
-    users_col.update_one({"username": uname}, {"$set": {"session_token": token, "last_login": time.time()}})
-
-    cloud_count = quizzes_col.count_documents({"$or": [{"linked_users": uname}, {"username": uname}]}) if quizzes_col is not None else 0
-
-    return {
-        "success": True,
-        "username": uname,
-        "token": token,
-        "cloud_quizzes": cloud_count,
-        "message": f"Welcome, {uname}!"
-    }
+            "token": token,
+            "cloud_quizzes": cloud_count,
+            "message": f"Welcome, {uname}!"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[Auth Login Mongo Error] {e}")
+        raise HTTPException(status_code=503, detail="MongoDB is currently unreachable from server. Please check MONGODB_URI or Atlas network access.")
 
 @app.post("/api/auth/register")
 def auth_register_endpoint(payload: AuthPayload):
@@ -1409,26 +1415,32 @@ def auth_register_endpoint(payload: AuthPayload):
     if len(pwd) < 3 or len(pwd) > 128:
         raise HTTPException(status_code=400, detail="Password must be between 3 and 128 characters.")
 
-    existing = users_col.find_one({"username": uname})
-    if existing:
-        raise HTTPException(status_code=400, detail=f"User ID '{uname}' already exists. Please login instead.")
+    try:
+        existing = users_col.find_one({"username": uname})
+        if existing:
+            raise HTTPException(status_code=400, detail=f"User ID '{uname}' already exists. Please login instead.")
 
-    token = secrets.token_hex(32)
-    users_col.insert_one({
-        "username": uname,
-        "password_hash": hash_password(pwd),
-        "session_token": token,
-        "created_at": time.time(),
-        "created_at_str": time.strftime("%Y-%m-%d %H:%M:%S")
-    })
+        token = secrets.token_hex(32)
+        users_col.insert_one({
+            "username": uname,
+            "password_hash": hash_password(pwd),
+            "session_token": token,
+            "created_at": time.time(),
+            "created_at_str": time.strftime("%Y-%m-%d %H:%M:%S")
+        })
 
-    return {
-        "success": True,
-        "username": uname,
-        "token": token,
-        "cloud_quizzes": 0,
-        "message": f"Account '{uname}' registered successfully!"
-    }
+        return {
+            "success": True,
+            "username": uname,
+            "token": token,
+            "cloud_quizzes": 0,
+            "message": f"Account '{uname}' registered successfully!"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[Auth Register Mongo Error] {e}")
+        raise HTTPException(status_code=503, detail="MongoDB is currently unreachable from server.")
 
 @app.get("/api/auth/me")
 def auth_me_endpoint(username: str = Query(...)):
@@ -1437,16 +1449,22 @@ def auth_me_endpoint(username: str = Query(...)):
     if users_col is None:
         return {"online": False, "username": uname, "cloud_quizzes": 0}
 
-    user = users_col.find_one({"username": uname}, {"password_hash": 0, "_id": 0})
-    if not user:
-        raise HTTPException(status_code=404, detail="User ID not found.")
+    try:
+        user = users_col.find_one({"username": uname}, {"password_hash": 0, "_id": 0})
+        if not user:
+            raise HTTPException(status_code=404, detail="User ID not found.")
 
-    count = quizzes_col.count_documents({"$or": [{"linked_users": uname}, {"username": uname}]}) if quizzes_col is not None else 0
-    return {
-        "online": True,
-        "username": uname,
-        "cloud_quizzes": count
-    }
+        count = quizzes_col.count_documents({"$or": [{"linked_users": uname}, {"username": uname}]}) if quizzes_col is not None else 0
+        return {
+            "online": True,
+            "username": uname,
+            "cloud_quizzes": count
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[Auth Me Mongo Error] {e}")
+        return {"online": False, "username": uname, "cloud_quizzes": 0}
 
 # ==============================================================================
 # CLOUD QUIZ ENDPOINTS (Save, Sync, Share, Import to ID)
