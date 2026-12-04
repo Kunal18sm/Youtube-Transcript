@@ -2000,9 +2000,76 @@ async function handleGenerateQuiz() {
 }
 
 // ----------------------------------------------------
-// QUIZ RANGE / PART ENGINE
+// QUIZ RANGE / PART ENGINE & COMPACT SOLVED TRACKER
 // ----------------------------------------------------
 try { localStorage.removeItem('yt_quiz_progress_map_v1'); } catch (_) {}
+const QUIZ_SOLVED_STORAGE_KEY = 'yt_quiz_solved_v1';
+
+function getQuizSolvedKey(quiz) {
+  if (!quiz) return null;
+  const k = quiz.storageId || quiz.id || quiz.code || quiz.share_code;
+  return k ? String(k) : null;
+}
+
+function getAllSolvedMap() {
+  try {
+    const raw = localStorage.getItem(QUIZ_SOLVED_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveAllSolvedMap(map) {
+  try {
+    localStorage.setItem(QUIZ_SOLVED_STORAGE_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function getQuizSolvedSet(quiz) {
+  const key = getQuizSolvedKey(quiz);
+  if (!key) return new Set();
+  const map = getAllSolvedMap();
+  const arr = map[key] || (quiz?.code ? map[String(quiz.code)] : null) || [];
+  return new Set(Array.isArray(arr) ? arr.map(String) : []);
+}
+
+function recordSolvedQuestion(quiz, qid) {
+  const key = getQuizSolvedKey(quiz);
+  if (!key || qid == null) return;
+  const map = getAllSolvedMap();
+  const set = new Set(Array.isArray(map[key]) ? map[key].map(String) : []);
+  set.add(String(qid));
+  map[key] = Array.from(set);
+  saveAllSolvedMap(map);
+}
+
+function shiftQuizSolvedOnDelete(quiz, deletedQid) {
+  const key = getQuizSolvedKey(quiz);
+  if (!key) return;
+  const map = getAllSolvedMap();
+  const arr = Array.isArray(map[key]) ? map[key] : [];
+  const next = [];
+  arr.forEach(raw => {
+    const n = parseInt(raw, 10);
+    if (!isNaN(n)) {
+      if (n < deletedQid) next.push(String(n));
+      else if (n > deletedQid) next.push(String(n - 1));
+    }
+  });
+  map[key] = next;
+  saveAllSolvedMap(map);
+}
+
+function clearQuizSolved(quiz) {
+  const key = getQuizSolvedKey(quiz);
+  if (!key) return;
+  const map = getAllSolvedMap();
+  delete map[key];
+  if (quiz?.code) delete map[String(quiz.code)];
+  saveAllSolvedMap(map);
+}
 
 function getNormalizedQuizRange(quiz = currentQuizData, rangeObj = quizActiveRange) {
   const total = quiz && quiz.questions ? quiz.questions.length : 0;
@@ -2452,6 +2519,7 @@ function handleAnswerSelect(questionId, selectedLetter) {
   if (expBox) expBox.classList.remove('hidden');
 
   recalculateQuizScoreForRange();
+  recordSolvedQuestion(currentQuizData, questionId);
   updateQuizScoreUI();
   updateQuizViewDisplay();
 
@@ -2570,7 +2638,8 @@ async function handleDeleteSingleQuestion(questionId) {
     if (currentQuestionIndex < startIdx) currentQuestionIndex = startIdx;
   }
 
-  // 4. Recalculate quiz scores
+  // 4. Recalculate quiz scores & shift solved tracker
+  shiftQuizSolvedOnDelete(currentQuizData, deletedQid);
   recalculateQuizScoreForRange();
   updateActiveQuizRangeBadge();
 
@@ -3138,6 +3207,8 @@ function renderLibraryQuizzesGrid() {
   quizzes.forEach((quiz) => {
     const isSelected = selectedQuizIds.has(quiz.id);
     const totalQCount = quiz.total_questions || (quiz.questions ? quiz.questions.length : 0);
+    const solvedSet = getQuizSolvedSet(quiz);
+    const solvedCount = totalQCount > 0 ? Math.min(solvedSet.size, totalQCount) : solvedSet.size;
 
     const card = document.createElement('div');
     card.id = `lib-card-${quiz.id}`;
@@ -3149,19 +3220,26 @@ function renderLibraryQuizzesGrid() {
 
     card.innerHTML = `
       <div>
-        <div class="flex items-center justify-between text-xs text-slate-400 mb-2.5">
-          <label class="flex items-center gap-2.5 cursor-pointer select-none group" title="Select for combined test">
-            <!-- Hidden native input to avoid white native Android checkbox -->
-            <input type="checkbox" class="quiz-card-select-cb sr-only" data-id="${quiz.id}" ${isSelected ? 'checked' : ''}>
-            <!-- Custom Black Checkbox Box -->
-            <div class="custom-card-cb w-4 h-4 rounded-md bg-surface-950 border ${isSelected ? 'bg-rose-600 border-rose-500 text-white' : 'border-surface-600 text-transparent group-hover:border-rose-400'} flex items-center justify-center transition-all shrink-0 shadow-inner">
-              <i class="fa-solid fa-check text-[10px] ${isSelected ? 'opacity-100' : 'opacity-0'}"></i>
-            </div>
-            <span class="text-slate-300 font-semibold bg-surface-800 border border-surface-700 px-2.5 py-0.5 rounded-full text-[10px] group-hover:border-rose-500/50 transition-colors">
-              ${totalQCount} MCQs
-            </span>
-          </label>
-          <div class="flex items-center gap-1.5">
+        <div class="flex items-center justify-between text-xs text-slate-400 mb-2.5 gap-1.5">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <label class="flex items-center gap-2 cursor-pointer select-none group" title="Select for combined test">
+              <!-- Hidden native input to avoid white native Android checkbox -->
+              <input type="checkbox" class="quiz-card-select-cb sr-only" data-id="${quiz.id}" ${isSelected ? 'checked' : ''}>
+              <!-- Custom Black Checkbox Box -->
+              <div class="custom-card-cb w-4 h-4 rounded-md bg-surface-950 border ${isSelected ? 'bg-rose-600 border-rose-500 text-white' : 'border-surface-600 text-transparent group-hover:border-rose-400'} flex items-center justify-center transition-all shrink-0 shadow-inner">
+                <i class="fa-solid fa-check text-[10px] ${isSelected ? 'opacity-100' : 'opacity-0'}"></i>
+              </div>
+              <span class="text-slate-300 font-semibold bg-surface-800 border border-surface-700 px-2.5 py-0.5 rounded-full text-[10px] group-hover:border-rose-500/50 transition-colors whitespace-nowrap">
+                ${totalQCount} MCQs
+              </span>
+            </label>
+            ${solvedCount > 0 ? `
+              <span class="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-full whitespace-nowrap" title="${solvedCount} of ${totalQCount} solved">
+                ${solvedCount}/${totalQCount}
+              </span>
+            ` : ''}
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
             ${quiz.section && quiz.section !== 'General' ? `
               <span class="text-[9px] text-cyan-400 font-mono bg-cyan-950/40 border border-cyan-800/40 px-1.5 py-0.2 rounded">${escapeHtml(quiz.section)}</span>
             ` : ''}
@@ -4125,6 +4203,7 @@ function openQuizRangeModal(quiz) {
   rangeModalTargetQuiz = quiz;
 
   const total = quiz.questions.length;
+  const solvedCount = Math.min(getQuizSolvedSet(quiz).size, total);
 
   // Pick a clean default chunk size (10, 25, 50, or 100)
   if (![10, 25, 50, 100].includes(rangeModalChunkSize)) {
@@ -4138,7 +4217,9 @@ function openQuizRangeModal(quiz) {
 
   if (rangeModalQuizTitle) rangeModalQuizTitle.textContent = quiz.title || 'Select Range or Part';
   if (rangeModalQuizSubtitle) {
-    rangeModalQuizSubtitle.textContent = `${total} Questions`;
+    rangeModalQuizSubtitle.textContent = solvedCount > 0
+      ? `${total} Questions • ${solvedCount}/${total} Done`
+      : `${total} Questions`;
   }
 
   // Default From/To inputs
@@ -4208,12 +4289,20 @@ function renderQuizRangePartsGrid() {
   const chunkSize = Math.max(1, rangeModalChunkSize || 50);
   const totalParts = Math.ceil(total / chunkSize);
   const { start: selStart, end: selEnd } = getValidatedModalRange();
+  const solvedSet = getQuizSolvedSet(quiz);
 
   rangePartsGrid.innerHTML = '';
 
   for (let p = 0; p < totalParts; p++) {
     const partStart = p * chunkSize + 1;
     const partEnd = Math.min(total, (p + 1) * chunkSize);
+    const partTotal = partEnd - partStart + 1;
+    let partSolved = 0;
+    for (let idx = partStart - 1; idx < partEnd; idx++) {
+      const q = quiz.questions[idx];
+      const qid = q ? String(q.id || idx + 1) : String(idx + 1);
+      if (solvedSet.has(qid)) partSolved++;
+    }
     const isCurrentSelection = (selStart === partStart && selEnd === partEnd);
 
     const btn = document.createElement('button');
@@ -4225,8 +4314,13 @@ function renderQuizRangePartsGrid() {
     }`;
 
     btn.innerHTML = `
-      <div class="text-[11px] font-extrabold ${isCurrentSelection ? 'text-rose-300' : 'text-white'}">
-        Part ${p + 1}
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[11px] font-extrabold ${isCurrentSelection ? 'text-rose-300' : 'text-white'}">
+          Part ${p + 1}
+        </span>
+        ${partSolved > 0 ? `
+          <span class="text-[10px] font-mono text-emerald-400">${partSolved}/${partTotal}</span>
+        ` : ''}
       </div>
       <div class="text-xs font-mono font-bold text-slate-300">
         ${partStart} – ${partEnd}
@@ -4320,6 +4414,7 @@ async function deleteSavedQuiz(quizId) {
   let remaining = quizzes.filter(q => q.id !== quizId);
   saveSavedQuizzesLocally(remaining);
   QuizStorageDB.deleteQuiz(quizId);
+  clearQuizSolved(targetQuiz || { id: quizId });
   selectedQuizIds.delete(quizId);
   updateMultiSelectUI();
   updateSavedQuizBadge();
