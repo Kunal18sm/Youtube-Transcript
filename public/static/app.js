@@ -210,19 +210,15 @@ const finishNextPartLabel = document.getElementById('finish-next-part-label');
 const finishChoosePartBtn = document.getElementById('finish-choose-part-btn');
 const quizRangeModal = document.getElementById('quiz-range-modal');
 const closeQuizRangeModalBtn = document.getElementById('close-quiz-range-modal-btn');
-const cancelQuizRangeBtn = document.getElementById('cancel-quiz-range-btn');
 const rangeModalQuizTitle = document.getElementById('range-modal-quiz-title');
 const rangeModalQuizSubtitle = document.getElementById('range-modal-quiz-subtitle');
 const rangePresetUnsolvedBtn = document.getElementById('range-preset-unsolved-btn');
-const rangePresetFullBtn = document.getElementById('range-preset-full-btn');
 const rangeStartQInput = document.getElementById('range-start-q-input');
 const rangeEndQInput = document.getElementById('range-end-q-input');
-const rangeSelectionSummary = document.getElementById('range-selection-summary');
-const rangeKeepAnswersCb = document.getElementById('range-keep-answers-cb');
 const rangePartsGrid = document.getElementById('range-parts-grid');
+const rangeModalFooter = document.getElementById('range-modal-footer');
 const rangeClearProgressBtn = document.getElementById('range-clear-progress-btn');
 const applyQuizRangeBtn = document.getElementById('apply-quiz-range-btn');
-const applyQuizRangeLabel = document.getElementById('apply-quiz-range-label');
 
 let rangeModalTargetQuiz = null;
 let rangeModalChunkSize = 50;
@@ -4136,23 +4132,23 @@ function openQuizRangeModal(quiz) {
     : (saved && saved.answers ? saved.answers : {});
   const solvedCount = Object.keys(answersMap).length;
 
-  // Pick a sensible default chunk size if user hasn't picked one for this quiz
-  if (saved && saved.partSize) {
+  // Pick a clean default chunk size (25, 50, or 100)
+  if (saved && saved.partSize && [25, 50, 100].includes(saved.partSize)) {
     rangeModalChunkSize = saved.partSize;
-  } else if (total <= 30) {
-    rangeModalChunkSize = 10;
-  } else if (total <= 80) {
+  } else if (total <= 60) {
     rangeModalChunkSize = 25;
   } else {
     rangeModalChunkSize = 50;
   }
 
-  if (rangeModalQuizTitle) rangeModalQuizTitle.textContent = quiz.title || 'Quiz Parts & Range';
+  if (rangeModalQuizTitle) rangeModalQuizTitle.textContent = quiz.title || 'Select Range or Part';
   if (rangeModalQuizSubtitle) {
-    rangeModalQuizSubtitle.textContent = `${total} Total Questions • ${solvedCount} Solved`;
+    rangeModalQuizSubtitle.textContent = solvedCount > 0
+      ? `${total} Questions • ${solvedCount} Solved`
+      : `${total} Questions`;
   }
 
-  // Default Start/End inputs: current active range if viewing this quiz, else saved range, else 1..total
+  // Default From/To inputs
   let initStart = 1;
   let initEnd = total;
   if (currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz)) {
@@ -4174,16 +4170,13 @@ function openQuizRangeModal(quiz) {
     rangeEndQInput.max = total;
     rangeEndQInput.value = initEnd;
   }
-  if (rangeKeepAnswersCb) {
-    rangeKeepAnswersCb.checked = true;
-  }
 
-  // Show "From Unsolved" preset button if there is an unsolved question after Q1
+  // Show "Resume Q#" button only when there is partial progress
   const firstUnsolvedIdx = findSmartResumeIndex(quiz, answersMap, 0, total - 1, null);
-  const hasUnsolvedAfterStart = solvedCount > 0 && solvedCount < total;
+  const hasPartialProgress = solvedCount > 0 && solvedCount < total;
   if (rangePresetUnsolvedBtn) {
-    if (hasUnsolvedAfterStart) {
-      rangePresetUnsolvedBtn.textContent = `From Unsolved (Q${firstUnsolvedIdx + 1}→${total})`;
+    if (hasPartialProgress) {
+      rangePresetUnsolvedBtn.textContent = `Resume Q${firstUnsolvedIdx + 1}`;
       rangePresetUnsolvedBtn.dataset.startQ = firstUnsolvedIdx + 1;
       rangePresetUnsolvedBtn.classList.remove('hidden');
     } else {
@@ -4191,8 +4184,16 @@ function openQuizRangeModal(quiz) {
     }
   }
 
+  // Show Reset Progress footer only when progress exists
+  if (rangeModalFooter) {
+    if (solvedCount > 0) {
+      rangeModalFooter.classList.remove('hidden');
+    } else {
+      rangeModalFooter.classList.add('hidden');
+    }
+  }
+
   updateRangeChunkSizeButtonsUI();
-  updateRangeSelectionSummary();
   renderQuizRangePartsGrid(answersMap);
 
   quizRangeModal.classList.remove('hidden');
@@ -4218,24 +4219,13 @@ function getValidatedModalRange() {
   return { start: s, end: e, total, count: e - s + 1 };
 }
 
-function updateRangeSelectionSummary() {
-  if (!rangeModalTargetQuiz) return;
-  const { start, end, count } = getValidatedModalRange();
-  if (rangeSelectionSummary) {
-    rangeSelectionSummary.textContent = `Q${start} to Q${end} (${count} ${count === 1 ? 'Question' : 'Questions'})`;
-  }
-  if (applyQuizRangeLabel) {
-    applyQuizRangeLabel.textContent = `Start Q${start}–Q${end} (${count} Qs)`;
-  }
-}
-
 function updateRangeChunkSizeButtonsUI() {
   document.querySelectorAll('.range-chunk-size-btn').forEach(btn => {
     const size = parseInt(btn.dataset.size, 10);
     if (size === rangeModalChunkSize) {
-      btn.className = 'range-chunk-size-btn px-2 py-1 rounded-lg bg-rose-600 text-white cursor-pointer';
+      btn.className = 'range-chunk-size-btn px-2.5 py-1 rounded-lg bg-rose-600 text-white cursor-pointer';
     } else {
-      btn.className = 'range-chunk-size-btn px-2 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer';
+      btn.className = 'range-chunk-size-btn px-2.5 py-1 rounded-lg text-slate-400 hover:text-white cursor-pointer';
     }
   });
 }
@@ -4274,7 +4264,7 @@ function renderQuizRangePartsGrid(answersMapOverride = null) {
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `text-left p-2.5 rounded-2xl border transition-all cursor-pointer space-y-1.5 ${
+    btn.className = `text-left p-2.5 rounded-2xl border transition-all cursor-pointer space-y-1 ${
       isCurrentSelection
         ? 'bg-amber-500/15 border-amber-400 ring-1 ring-amber-400/50'
         : isComplete
@@ -4287,16 +4277,20 @@ function renderQuizRangePartsGrid(answersMapOverride = null) {
         <span class="text-[11px] font-extrabold ${isCurrentSelection ? 'text-amber-300' : isComplete ? 'text-emerald-300' : 'text-white'}">
           Part ${p + 1}
         </span>
-        <span class="text-[10px] font-mono ${isComplete ? 'text-emerald-400' : 'text-slate-400'}">
-          ${partSolved}/${partTotal}
-        </span>
+        ${partSolved > 0 ? `
+          <span class="text-[10px] font-mono ${isComplete ? 'text-emerald-400' : 'text-slate-400'}">
+            ${partSolved}/${partTotal}
+          </span>
+        ` : ''}
       </div>
-      <div class="text-[11px] font-mono font-bold text-slate-300">
-        Q${partStart} – Q${partEnd}
+      <div class="text-xs font-mono font-bold text-slate-300">
+        ${partStart} – ${partEnd}
       </div>
-      <div class="w-full h-1 bg-surface-800 rounded-full overflow-hidden">
-        <div class="h-full ${isComplete ? 'bg-emerald-500' : 'bg-rose-500'} rounded-full" style="width: ${pct}%"></div>
-      </div>
+      ${partSolved > 0 ? `
+        <div class="w-full h-1 bg-surface-800 rounded-full overflow-hidden">
+          <div class="h-full ${isComplete ? 'bg-emerald-500' : 'bg-rose-500'} rounded-full" style="width: ${pct}%"></div>
+        </div>
+      ` : ''}
     `;
 
     btn.addEventListener('click', () => {
@@ -4313,7 +4307,6 @@ function applySelectedQuizRange(startQ, endQ) {
   const total = quiz.questions.length;
   const s = Math.max(1, Math.min(total, parseInt(startQ, 10) || 1));
   const e = Math.max(s, Math.min(total, parseInt(endQ, 10) || total));
-  const keepAnswers = rangeKeepAnswersCb ? rangeKeepAnswersCb.checked : true;
 
   const isSameActiveQuiz = !!(currentQuizData && getQuizProgressKey(currentQuizData) === getQuizProgressKey(quiz));
   const saved = getQuizProgress(quiz);
@@ -4331,12 +4324,10 @@ function applySelectedQuizRange(startQ, endQ) {
     initOrUpdatePlayer(quiz.video_id);
   }
 
-  // Land on first unanswered question inside the chosen range (or start of range if all answered / fresh)
+  // Land on first unanswered question inside the chosen range
   const startIdx = s - 1;
   const endIdx = e - 1;
-  const resumeIdx = keepAnswers
-    ? findSmartResumeIndex(quiz, existingAnswers, startIdx, endIdx, startIdx)
-    : startIdx;
+  const resumeIdx = findSmartResumeIndex(quiz, existingAnswers, startIdx, endIdx, startIdx);
 
   closeQuizRangeModal();
   switchPage('quiz');
@@ -4346,19 +4337,18 @@ function applySelectedQuizRange(startQ, endQ) {
     rangeStart: s,
     rangeEnd: e,
     preserveCurrentAnswers: true,
-    clearRangeAnswers: !keepAnswers,
+    clearRangeAnswers: false,
     startAtIdx: resumeIdx,
     saveProgress: true
   });
   updatePushActiveQuizButtonState();
   renderLibraryQuizzesGrid();
 
-  showToast(`Ready: Q${s}–Q${e} (${e - s + 1} Questions)! Starting at Q${resumeIdx + 1}.`, 'success');
+  showToast(`Started Q${s}–Q${e} (${e - s + 1} Questions)`, 'success');
 }
 
 // Wire up Quiz Range Modal listeners
 if (closeQuizRangeModalBtn) closeQuizRangeModalBtn.addEventListener('click', closeQuizRangeModal);
-if (cancelQuizRangeBtn) cancelQuizRangeBtn.addEventListener('click', closeQuizRangeModal);
 if (quizRangeModal) {
   quizRangeModal.addEventListener('click', (e) => {
     if (e.target === quizRangeModal) closeQuizRangeModal();
@@ -4366,23 +4356,11 @@ if (quizRangeModal) {
 }
 if (rangeStartQInput) {
   rangeStartQInput.addEventListener('input', () => {
-    updateRangeSelectionSummary();
     renderQuizRangePartsGrid();
   });
 }
 if (rangeEndQInput) {
   rangeEndQInput.addEventListener('input', () => {
-    updateRangeSelectionSummary();
-    renderQuizRangePartsGrid();
-  });
-}
-if (rangePresetFullBtn) {
-  rangePresetFullBtn.addEventListener('click', () => {
-    if (!rangeModalTargetQuiz) return;
-    const total = rangeModalTargetQuiz.questions.length;
-    if (rangeStartQInput) rangeStartQInput.value = 1;
-    if (rangeEndQInput) rangeEndQInput.value = total;
-    updateRangeSelectionSummary();
     renderQuizRangePartsGrid();
   });
 }
@@ -4391,10 +4369,7 @@ if (rangePresetUnsolvedBtn) {
     if (!rangeModalTargetQuiz) return;
     const total = rangeModalTargetQuiz.questions.length;
     const startQ = parseInt(rangePresetUnsolvedBtn.dataset.startQ, 10) || 1;
-    if (rangeStartQInput) rangeStartQInput.value = startQ;
-    if (rangeEndQInput) rangeEndQInput.value = total;
-    updateRangeSelectionSummary();
-    renderQuizRangePartsGrid();
+    applySelectedQuizRange(startQ, total);
   });
 }
 document.querySelectorAll('.range-chunk-size-btn').forEach(btn => {
@@ -4424,13 +4399,13 @@ if (rangeClearProgressBtn) {
     if (rangeStartQInput) rangeStartQInput.value = 1;
     if (rangeEndQInput) rangeEndQInput.value = targetQuiz.questions.length;
     if (rangeModalQuizSubtitle) {
-      rangeModalQuizSubtitle.textContent = `${targetQuiz.questions.length} Total Questions • 0 Solved`;
+      rangeModalQuizSubtitle.textContent = `${targetQuiz.questions.length} Questions`;
     }
     if (rangePresetUnsolvedBtn) rangePresetUnsolvedBtn.classList.add('hidden');
-    updateRangeSelectionSummary();
+    if (rangeModalFooter) rangeModalFooter.classList.add('hidden');
     renderQuizRangePartsGrid({});
     renderLibraryQuizzesGrid();
-    showToast('Saved progress cleared for this quiz!', 'info');
+    showToast('Progress reset.', 'info');
   });
 }
 
